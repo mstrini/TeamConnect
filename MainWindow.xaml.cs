@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using System.Windows.Media;
 using System.Windows.Forms.Integration;
@@ -333,7 +334,8 @@ public partial class MainWindow : Window
         else if (e.ButtonState == MouseButtonState.Pressed)
         {
             e.Handled = true;
-            DragMove();
+            NativeWindowMethods.ReleaseCapture();
+            NativeWindowMethods.SendMessage(new WindowInteropHelper(this).Handle, 0x00A1, new IntPtr(2), IntPtr.Zero);
         }
     }
 
