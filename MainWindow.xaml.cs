@@ -159,7 +159,7 @@ public partial class MainWindow : Window
                 elapsed++;
                 try
                 {
-                    if (ax.ConnectionState == 2)
+                    if (ax.ConnectionState == 1)
                     {
                         tab.IsConnected = true;
                         watcher.Stop();

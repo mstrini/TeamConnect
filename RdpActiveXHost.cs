@@ -9,6 +9,8 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
     private readonly Forms.Timer _resizeTimer;
     private int _lastDisplayWidth;
     private int _lastDisplayHeight;
+    private int _lastRequestedWidth;
+    private int _lastRequestedHeight;
     private int _resizeRetriesRemaining;
     private bool _loginCompleted;
 
@@ -24,15 +26,29 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         _resizeTimer.Tick += (_, _) =>
         {
             _resizeTimer.Stop();
-            if (!_loginCompleted || Connected != 1)
+            if (!_loginCompleted)
             {
-                ResizeDiagnostics?.Invoke(this, $"Resize skipped · login={_loginCompleted}, state={Connected}");
+                ResizeDiagnostics?.Invoke(this, "Resize waiting for RDP login completion");
+                return;
+            }
+            if (Connected != 1)
+            {
+                ResizeDiagnostics?.Invoke(this, $"Resize waiting for connected state · state={Connected}");
+                if (_resizeRetriesRemaining > 0)
+                {
+                    _resizeRetriesRemaining--;
+                    _resizeTimer.Start();
+                }
                 return;
             }
             if (!TryApplyRemoteResolution() && _resizeRetriesRemaining > 0)
             {
                 _resizeRetriesRemaining--;
                 _resizeTimer.Start();
+            }
+            else
+            {
+                _resizeRetriesRemaining = 0;
             }
         };
         OnLoginComplete += RdpActiveXHost_OnLoginComplete;
@@ -55,9 +71,11 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
     {
         if (!IsHandleCreated || ClientSize.Width < 200 || ClientSize.Height < 120) return;
 
-        if (_loginCompleted && Connected == 2)
+        var width = Math.Clamp(ClientSize.Width, 640, 8192);
+        var height = Math.Clamp(ClientSize.Height, 480, 8192);
+        if (_loginCompleted && Connected == 1)
         {
-            _resizeRetriesRemaining = 0;
+            _resizeRetriesRemaining = Math.Max(_resizeRetriesRemaining, 10);
             _resizeTimer.Stop();
             _resizeTimer.Start();
             return;
@@ -65,17 +83,32 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
 
         if (Connected == 0)
         {
-            DesktopWidth = Math.Clamp(ClientSize.Width, 640, 8192);
-            DesktopHeight = Math.Clamp(ClientSize.Height, 480, 8192);
+            DesktopWidth = width;
+            DesktopHeight = height;
         }
     }
 
     private void RdpActiveXHost_OnRemoteDesktopSizeChange(object sender, AxMSTSCLib.IMsTscAxEvents_OnRemoteDesktopSizeChangeEvent e)
     {
-        _resizeRetriesRemaining = 0;
         _lastDisplayWidth = e.width;
         _lastDisplayHeight = e.height;
+        _lastRequestedWidth = 0;
+        _lastRequestedHeight = 0;
         ResizeDiagnostics?.Invoke(this, $"Remote desktop resized · {e.width}×{e.height}");
+
+        var targetWidth = Math.Clamp(ClientSize.Width, 640, 8192);
+        var targetHeight = Math.Clamp(ClientSize.Height, 480, 8192);
+        if (_loginCompleted && Connected == 1 && (targetWidth != e.width || targetHeight != e.height))
+        {
+            _resizeRetriesRemaining = Math.Max(_resizeRetriesRemaining, 10);
+            _resizeTimer.Stop();
+            _resizeTimer.Start();
+        }
+        else
+        {
+            _resizeRetriesRemaining = 0;
+            _resizeTimer.Stop();
+        }
     }
 
     private void RdpActiveXHost_OnLoginComplete(object? sender, EventArgs e)
@@ -95,15 +128,34 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         var width = Math.Clamp(ClientSize.Width, 640, 8192);
         var height = Math.Clamp(ClientSize.Height, 480, 8192);
         if (width == _lastDisplayWidth && height == _lastDisplayHeight) return true;
+        if (width == _lastRequestedWidth && height == _lastRequestedHeight) return true;
 
         try
         {
-            // IMsRdpClient8::Reconnect is the API used by embedded RDP clients to apply a new
-            // desktop size. It performs the required display-control renegotiation in the control.
-            Reconnect((uint)width, (uint)height);
-            ResizeDiagnostics?.Invoke(this, $"RDP server accepted resize request · {width}×{height}");
-            _lastDisplayWidth = width;
-            _lastDisplayHeight = height;
+            try
+            {
+                UpdateSessionDisplaySettings((uint)width, (uint)height, 0, 0, 0, 100, 100);
+                _lastRequestedWidth = width;
+                _lastRequestedHeight = height;
+                ResizeDiagnostics?.Invoke(this, $"RDP display-control resize requested · {width}×{height}");
+                return true;
+            }
+            catch (System.Runtime.InteropServices.COMException ex)
+            {
+                ResizeDiagnostics?.Invoke(this, $"Display-control resize unavailable · 0x{ex.HResult:X8}; trying reconnect");
+            }
+
+            // IMsRdpClient8::Reconnect is the compatibility path for servers without display control.
+            var status = Reconnect((uint)width, (uint)height);
+            if (status != MSTSCLib.ControlReconnectStatus.controlReconnectStarted)
+            {
+                ResizeDiagnostics?.Invoke(this, $"Resize waiting for RDP reconnect · {width}×{height}");
+                return false;
+            }
+
+            _lastRequestedWidth = width;
+            _lastRequestedHeight = height;
+            ResizeDiagnostics?.Invoke(this, $"RDP resize renegotiation started · {width}×{height}");
             return true;
         }
         catch (System.Runtime.InteropServices.COMException ex) when ((uint)ex.HResult == 0x8000FFFF)
@@ -135,6 +187,8 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         AdvancedSettings9.SmartSizing = false;
         _lastDisplayWidth = 0;
         _lastDisplayHeight = 0;
+        _lastRequestedWidth = 0;
+        _lastRequestedHeight = 0;
         _loginCompleted = false;
         _resizeRetriesRemaining = 0;
         if (!string.IsNullOrEmpty(password)) AdvancedSettings9.ClearTextPassword = password;
