@@ -9,7 +9,7 @@
         <shell:WindowChrome CaptionHeight="40" ResizeBorderThickness="6,0,6,6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
     <Grid>
-        <Grid.RowDefinitions><RowDefinition Height="40"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="40"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <Border Grid.Row="0" Background="#15171D" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="8,3" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True">
@@ -17,52 +17,52 @@
                     <Button x:Name="MaximizeButton" Content="□" Padding="10,3" Margin="2,0" ToolTip="Maximize" Click="Maximize_Click" Background="Transparent" BorderThickness="0" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                     <Button Content="×" Padding="11,3" Margin="2,0" ToolTip="Close" Click="CloseWindow_Click" Background="Transparent" BorderThickness="0" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                 </StackPanel>
-                <Button DockPanel.Dock="Right" Content="＋" Padding="10,3" Margin="4,0,6,0" ToolTip="New connection tab" Click="NewSession_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                <Button DockPanel.Dock="Right" Content="＋" Padding="10,3" Margin="4,0,6,0" ToolTip="New connection" Click="NewSession_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                 <TextBlock x:Name="ConnectionSummary" DockPanel.Dock="Right" Text="0 sessions" Foreground="{StaticResource MutedBrush}" FontSize="10" VerticalAlignment="Center" Margin="6,0,8,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown"/>
                 <Border DockPanel.Dock="Left" Width="28" Height="26" CornerRadius="7" Background="#273963" Margin="0,0,7,0" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" shell:WindowChrome.IsHitTestVisibleInChrome="True"><TextBlock Text="E" Foreground="#8EACFF" FontWeight="Bold" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
                 <TabControl x:Name="SessionsTabs" Background="Transparent" BorderThickness="0" SelectionChanged="SessionsTabs_SelectionChanged" VerticalAlignment="Stretch" shell:WindowChrome.IsHitTestVisibleInChrome="True">
                     <TabControl.ItemContainerStyle>
                         <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}"><Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/><Setter Property="Padding" Value="8,3"/><Setter Property="Margin" Value="1,0,1,0"/><Setter Property="MinWidth" Value="92"/><Setter Property="MaxWidth" Value="180"/></Style>
                     </TabControl.ItemContainerStyle>
-                    <TabControl.ItemTemplate>
-                        <DataTemplate><DockPanel LastChildFill="True" shell:WindowChrome.IsHitTestVisibleInChrome="True"><TextBlock Text="●" Foreground="#66D5A0" FontSize="8" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBlock Text="{Binding Title}" MaxWidth="105" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12"/><Button Content="×" Padding="4,0" Margin="5,0,0,0" Background="Transparent" BorderThickness="0" Foreground="{StaticResource MutedBrush}" ToolTip="Close tab" Click="CloseSession_Click" Tag="{Binding}" FontSize="13"/></DockPanel></DataTemplate>
-                    </TabControl.ItemTemplate>
                     <TabControl.ContentTemplate><DataTemplate><Grid /></DataTemplate></TabControl.ContentTemplate>
+                    <TabItem x:Name="ConnectionsTab" Header="Connections">
+                        <Grid Margin="20,18,20,16">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="12" Padding="16">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                    <DockPanel Grid.Row="0" Margin="0,0,0,15"><TextBlock Text="Saved connections" FontSize="15" FontWeight="SemiBold"/><Button DockPanel.Dock="Right" Content="＋ Add" Padding="9,5" FontSize="11" Click="AddBookmark_Click"/></DockPanel>
+                                    <TextBox x:Name="BookmarkSearch" Grid.Row="1" Margin="0,0,0,12" ToolTip="Filter bookmarks" TextChanged="BookmarkSearch_TextChanged"/>
+                                    <TextBlock Grid.Row="2" Text="FAVORITES" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" FontSize="10" Margin="2,0,0,8"/>
+                                    <ListBox x:Name="BookmarksList" Grid.Row="3" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}" SelectionChanged="BookmarksList_SelectionChanged" MouseDoubleClick="BookmarksList_MouseDoubleClick">
+                                        <ListBox.ItemTemplate><DataTemplate><Border Padding="9,10" Margin="0,1" CornerRadius="8" Background="{StaticResource PanelRaisedBrush}"><DockPanel><Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8" Background="#25365A" Margin="0,0,10,0"><TextBlock Text="▣" Foreground="#8EACFF" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Label}" FontWeight="SemiBold"/><TextBlock Text="{Binding Host}" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,3,0,0"/></StackPanel></DockPanel></Border></DataTemplate></ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0"><Button Content="Edit" Padding="9,5" Margin="0,0,7,0" Click="EditBookmark_Click"/><Button Content="Delete" Padding="9,5" Click="DeleteBookmark_Click"/></StackPanel>
+                                </Grid>
+                            </Border>
+                            <Border Grid.Column="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="12" Padding="22">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <DockPanel Grid.Row="0" Margin="0,0,0,18"><StackPanel><TextBlock Text="Connect to a desktop" FontSize="21" FontWeight="SemiBold"/><TextBlock Text="Choose a saved connection or enter a computer below." Foreground="{StaticResource MutedBrush}" Margin="0,5,0,0"/></StackPanel><Border DockPanel.Dock="Right" Background="#1D332D" CornerRadius="20" Padding="10,5" VerticalAlignment="Top"><TextBlock Text="●  READY" Foreground="#77D5A6" FontSize="10" FontWeight="Bold"/></Border></DockPanel>
+                                    <Border Grid.Row="1" Background="#14171D" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,18">
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="160"/><ColumnDefinition Width="180"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Margin="4,0,12,0"><TextBlock Text="COMPUTER" Foreground="{StaticResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><TextBox x:Name="HostBox" Text="desktop-shoccll" BorderThickness="0" Padding="0" Background="Transparent" FontSize="14" KeyDown="ConnectInput_KeyDown"/></StackPanel>
+                                            <StackPanel Grid.Column="1" Margin="0,0,12,0"><TextBlock Text="USERNAME (OPTIONAL)" Foreground="{StaticResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><TextBox x:Name="UsernameBox" BorderThickness="0" Padding="0" Background="Transparent" FontSize="13" KeyDown="ConnectInput_KeyDown"/></StackPanel>
+                                            <StackPanel Grid.Column="2" Margin="0,0,12,0"><TextBlock Text="PASSWORD (SESSION ONLY)" Foreground="{StaticResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><PasswordBox x:Name="PasswordBox" Foreground="{StaticResource TextBrush}" Background="Transparent" BorderThickness="0" Padding="0" FontSize="13" KeyDown="ConnectInput_KeyDown"/></StackPanel>
+                                            <Button Grid.Column="3" Content="Connect  →" Background="{StaticResource AccentBrush}" BorderBrush="{StaticResource AccentBrush}" FontWeight="SemiBold" Padding="16,10" VerticalAlignment="Bottom" Click="Connect_Click"/>
+                                        </Grid>
+                                    </Border>
+                                    <Grid Grid.Row="2"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <Border Grid.Row="0" Background="#0D0F13" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10"><StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="430"><Border Width="64" Height="64" CornerRadius="18" Background="#202A40" Margin="0,0,0,18"><TextBlock Text="▣" Foreground="#91ABF7" FontSize="30" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock Text="Remote desktops open in their own tabs" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center"/><TextBlock Text="Sessions stay connected while you switch tabs. Use the Connections tab to start another session." Foreground="{StaticResource MutedBrush}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,9,0,0"/></StackPanel></Border>
+                                        <TextBlock x:Name="StatusText" Grid.Row="1" Text="Ready · bookmarks stored locally" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="2,12,2,0" TextTrimming="CharacterEllipsis"/>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </TabItem>
                 </TabControl>
             </DockPanel>
         </Border>
-        <Grid Grid.Row="1" Margin="20,18,20,16">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="12" Padding="16">
-                <Grid>
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <DockPanel Grid.Row="0" Margin="0,0,0,15"><TextBlock Text="Saved connections" FontSize="15" FontWeight="SemiBold"/><Button DockPanel.Dock="Right" Content="＋ Add" Padding="9,5" FontSize="11" Click="AddBookmark_Click"/></DockPanel>
-                    <TextBox x:Name="BookmarkSearch" Grid.Row="1" Margin="0,0,0,12" ToolTip="Filter bookmarks" TextChanged="BookmarkSearch_TextChanged"/>
-                    <TextBlock Grid.Row="2" Text="FAVORITES" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" FontSize="10" Margin="2,0,0,8"/>
-                    <ListBox x:Name="BookmarksList" Grid.Row="3" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}" SelectionChanged="BookmarksList_SelectionChanged" MouseDoubleClick="BookmarksList_MouseDoubleClick">
-                        <ListBox.ItemTemplate><DataTemplate><Border Padding="9,10" Margin="0,1" CornerRadius="8" Background="{StaticResource PanelRaisedBrush}"><DockPanel><Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8" Background="#25365A" Margin="0,0,10,0"><TextBlock Text="▣" Foreground="#8EACFF" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Label}" FontWeight="SemiBold"/><TextBlock Text="{Binding Host}" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,3,0,0"/></StackPanel></DockPanel></Border></DataTemplate></ListBox.ItemTemplate>
-                    </ListBox>
-                    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0"><Button Content="Edit" Padding="9,5" Margin="0,0,7,0" Click="EditBookmark_Click"/><Button Content="Delete" Padding="9,5" Click="DeleteBookmark_Click"/></StackPanel>
-                </Grid>
-            </Border>
-            <Border Grid.Column="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="12" Padding="22">
-                <Grid>
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <DockPanel Grid.Row="0" Margin="0,0,0,18"><StackPanel><TextBlock x:Name="PageTitle" Text="Connect to a desktop" FontSize="21" FontWeight="SemiBold"/><TextBlock x:Name="PageSubtitle" Text="Start a remote session or choose a saved connection." Foreground="{StaticResource MutedBrush}" Margin="0,5,0,0"/></StackPanel><Border DockPanel.Dock="Right" Background="#1D332D" CornerRadius="20" Padding="10,5" VerticalAlignment="Top"><TextBlock Text="●  READY" Foreground="#77D5A6" FontSize="10" FontWeight="Bold"/></Border></DockPanel>
-                    <Border Grid.Row="1" Background="#14171D" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,18">
-                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="160"/><ColumnDefinition Width="180"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="4,0,12,0"><TextBlock Text="COMPUTER" Foreground="{StaticResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><TextBox x:Name="HostBox" Text="desktop-shoccll" BorderThickness="0" Padding="0" Background="Transparent" FontSize="14" KeyDown="ConnectInput_KeyDown" TextChanged="HostBox_TextChanged"/></StackPanel>
-                            <StackPanel Grid.Column="1" Margin="0,0,12,0"><TextBlock Text="USERNAME (OPTIONAL)" Foreground="{StaticResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><TextBox x:Name="UsernameBox" BorderThickness="0" Padding="0" Background="Transparent" FontSize="13" KeyDown="ConnectInput_KeyDown"/></StackPanel>
-                            <StackPanel Grid.Column="2" Margin="0,0,12,0"><TextBlock Text="PASSWORD (SESSION ONLY)" Foreground="{StaticResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><PasswordBox x:Name="PasswordBox" Foreground="{StaticResource TextBrush}" Background="Transparent" BorderThickness="0" Padding="0" FontSize="13" KeyDown="ConnectInput_KeyDown"/></StackPanel>
-                            <Button Grid.Column="3" Content="Connect  →" Background="{StaticResource AccentBrush}" BorderBrush="{StaticResource AccentBrush}" FontWeight="SemiBold" Padding="16,10" VerticalAlignment="Bottom" Click="Connect_Click"/>
-                        </Grid>
-                    </Border>
-                    <Grid Grid.Row="2"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><DockPanel Grid.Row="0" Margin="0,0,0,10"><TextBlock Text="Session preview" FontWeight="SemiBold"/><TextBlock x:Name="SessionHint" DockPanel.Dock="Right" Text="No active session" Foreground="{StaticResource MutedBrush}" FontSize="11"/></DockPanel>
-                        <Border Grid.Row="1" Background="#0D0F13" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" ClipToBounds="True"><Grid x:Name="SessionHost"><StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="430"><Border Width="64" Height="64" CornerRadius="18" Background="#202A40" Margin="0,0,0,18"><TextBlock Text="▣" Foreground="#91ABF7" FontSize="30" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock Text="Your remote desktop appears here" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center"/><TextBlock Text="Connect to a host to open an interactive RDP session in this tab. Sessions are kept alive while you switch tabs." Foreground="{StaticResource MutedBrush}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,9,0,0"/></StackPanel></Grid></Border>
-                    </Grid>
-                </Grid>
-            </Border>
-        </Grid>
-        <Border Grid.Row="2" Background="#15171D" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="18,8"><DockPanel><TextBlock x:Name="StatusText" Text="Ready · bookmarks stored locally" Foreground="{StaticResource MutedBrush}" FontSize="11"/><TextBlock DockPanel.Dock="Right" Text="RDP  ·  .NET 10  ·  WPF POC" Foreground="{StaticResource MutedBrush}" FontSize="10"/></DockPanel></Border>
+        <ContentPresenter Grid.Row="1" Content="{Binding SelectedItem.Content, ElementName=SessionsTabs}" />
     </Grid>
 </Window>
