@@ -51,6 +51,36 @@ internal static class NativeWindowMethods
     [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo monitorInfo);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
+
+    internal static IntPtr GetResizeHitTest(IntPtr hWnd, IntPtr lParam, int horizontalBorder, int verticalBorder)
+    {
+        if (!GetWindowRect(hWnd, out var rect)) return IntPtr.Zero;
+
+        var packed = lParam.ToInt64();
+        var x = unchecked((short)(packed & 0xFFFF));
+        var y = unchecked((short)((packed >> 16) & 0xFFFF));
+        var left = x < rect.Left + horizontalBorder;
+        var right = x >= rect.Right - horizontalBorder;
+        var top = y < rect.Top + verticalBorder;
+        var bottom = y >= rect.Bottom - verticalBorder;
+
+        var hitTest = (left, right, top, bottom) switch
+        {
+            (true, _, true, _) => 13,
+            (_, true, true, _) => 14,
+            (true, _, _, true) => 16,
+            (_, true, _, true) => 17,
+            (true, _, _, _) => 10,
+            (_, true, _, _) => 11,
+            (_, _, true, _) => 12,
+            (_, _, _, true) => 15,
+            _ => 0
+        };
+        return new IntPtr(hitTest);
+    }
+
     internal static bool SetMaximizedBounds(IntPtr hWnd, IntPtr lParam)
     {
         var monitor = MonitorFromWindow(hWnd, 2);

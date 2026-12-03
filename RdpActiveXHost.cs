@@ -16,6 +16,7 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
 
     public event EventHandler? LoginCompleted;
     public event EventHandler<string>? ResizeDiagnostics;
+    public event EventHandler<string>? SessionEnded;
 
     public RdpActiveXHost()
     {
@@ -53,6 +54,8 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         };
         OnLoginComplete += RdpActiveXHost_OnLoginComplete;
         OnRemoteDesktopSizeChange += RdpActiveXHost_OnRemoteDesktopSizeChange;
+        OnDisconnected += RdpActiveXHost_OnDisconnected;
+        OnFatalError += RdpActiveXHost_OnFatalError;
     }
 
     protected override void OnLayout(Forms.LayoutEventArgs e)
@@ -110,6 +113,20 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
             _resizeTimer.Stop();
         }
     }
+
+    private void RdpActiveXHost_OnDisconnected(object sender, AxMSTSCLib.IMsTscAxEvents_OnDisconnectedEvent e)
+    {
+        if (!_disconnecting)
+            SessionEnded?.Invoke(this, $"Remote desktop disconnected (reason {e.discReason}, 0x{e.discReason:X8}).");
+    }
+
+    private void RdpActiveXHost_OnFatalError(object sender, AxMSTSCLib.IMsTscAxEvents_OnFatalErrorEvent e)
+    {
+        if (!_disconnecting)
+            SessionEnded?.Invoke(this, $"The Remote Desktop client reported a fatal error (code {e.errorCode}, 0x{e.errorCode:X8}).");
+    }
+
+    private bool _disconnecting;
 
     private void RdpActiveXHost_OnLoginComplete(object? sender, EventArgs e)
     {
@@ -199,6 +216,7 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
 
     public void DisconnectSession()
     {
+        _disconnecting = true;
         _resizeTimer.Stop();
         try { if (Connected != 0) Disconnect(); } catch { }
     }
@@ -210,6 +228,9 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
             _resizeTimer.Stop();
             _resizeTimer.Dispose();
             OnLoginComplete -= RdpActiveXHost_OnLoginComplete;
+            OnRemoteDesktopSizeChange -= RdpActiveXHost_OnRemoteDesktopSizeChange;
+            OnDisconnected -= RdpActiveXHost_OnDisconnected;
+            OnFatalError -= RdpActiveXHost_OnFatalError;
         }
         base.Dispose(disposing);
     }

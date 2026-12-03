@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<SessionTab> _sessions = [];
     private readonly ObservableCollection<RdpBookmark> _bookmarks = [];
     private readonly Dictionary<SessionTab, TabItem> _sessionItems = [];
+    private readonly Dictionary<SessionTab, TextBlock> _sessionIndicators = [];
     private readonly BookmarkStore _bookmarkStore = new();
     private readonly Dictionary<SessionTab, DispatcherTimer> _connectionWatchers = [];
     private bool _ready;
@@ -79,7 +80,9 @@ public partial class MainWindow : Window
         };
         System.Windows.Automation.AutomationProperties.SetName(closeButton, $"Close {title} session");
         closeButton.Click += CloseSession_Click;
-        header.Children.Add(new TextBlock { Text = "●", Foreground = new SolidColorBrush(WpfColor.FromRgb(102, 213, 160)), FontSize = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+        var indicator = new TextBlock { Text = "●", Foreground = new SolidColorBrush(WpfColor.FromRgb(154, 162, 178)), FontSize = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        _sessionIndicators.Add(tab, indicator);
+        header.Children.Add(indicator);
         header.Children.Add(new TextBlock { Text = title, MaxWidth = 105, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
         DockPanel.SetDock(closeButton, Dock.Right);
         header.Children.Add(closeButton);
@@ -135,10 +138,25 @@ public partial class MainWindow : Window
         var username = UsernameBox.Text.Trim();
         var password = PasswordBox.Password;
         var tab = AddSession(title, port);
-        var tabItem = _sessionItems[tab];
-        var placeholder = MakeConnectionPlaceholder("Checking RDP service…", $"Testing {host}:{port}", "Connecting");
-        tab.Content = placeholder;
-        tabItem.Content = placeholder;
+        tab.Host = host;
+        tab.Username = username;
+        await StartSessionAsync(tab, password);
+        await SaveBookmarkForConnectionAsync(host);
+    }
+
+    private async Task StartSessionAsync(SessionTab tab, string password)
+    {
+        if (tab.IsConnecting) return;
+
+        tab.IsConnecting = true;
+        UpdateSessionContentMargin();
+        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
+        var sessionStarted = false;
+        var host = tab.Host;
+        var port = tab.Port;
+        var username = tab.Username;
+        SetSessionConnected(tab, false);
+        SetSessionContent(tab, MakeConnectionPlaceholder("Checking RDP service…", $"Testing {host}:{port}", "Connecting"));
         StatusText.Text = $"Checking RDP availability on {host}:{port}…";
 
         try
@@ -150,16 +168,15 @@ public partial class MainWindow : Window
             var ax = new RdpActiveXHost();
             ax.LoginCompleted += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ax.ResizeRemoteDesktop));
             ax.ResizeDiagnostics += (_, message) => Dispatcher.BeginInvoke(new Action(() => StatusText.Text = message));
+            ax.SessionEnded += (_, message) => Dispatcher.BeginInvoke(new Action(() => HandleSessionEnded(tab, ax, message)));
             var hostView = new WindowsFormsHost { Child = ax, Background = WpfBrushes.Black, HorizontalAlignment = WpfHorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(0) };
-            tab.Content = hostView;
-            tabItem.Content = hostView;
+            SetSessionContent(tab, hostView);
             hostView.SizeChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() => ResizeRdpHost(ax, hostView)));
             hostView.Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => ResizeRdpHost(ax, hostView)));
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
             hostView.UpdateLayout();
             ResizeRdpHost(ax, hostView);
             ax.PerformLayout();
-            tab.IsConnected = false;
             StatusText.Text = "Starting the Windows Remote Desktop client…";
             if (string.IsNullOrEmpty(password))
             {
@@ -171,6 +188,7 @@ public partial class MainWindow : Window
                     StatusText.Text = "Using Windows Credential Manager credentials…";
                 }
             }
+            tab.Username = username;
             ax.ConnectTo(host, port, username, password, Math.Max(640, ax.Width), Math.Max(480, ax.Height));
             PasswordBox.Clear();
 
@@ -183,48 +201,72 @@ public partial class MainWindow : Window
                 {
                     if (ax.ConnectionState == 1)
                     {
-                        tab.IsConnected = true;
-                        watcher.Stop();
-                        _connectionWatchers.Remove(tab);
-                        StatusText.Text = $"RDP session connected · {host}";
-                        UpdateSummary();
+                        if (!tab.IsConnected)
+                        {
+                            tab.IsConnecting = false;
+                            SetSessionConnected(tab, true);
+                            StatusText.Text = $"RDP session connected · {host}";
+                        }
                     }
                     else if (ax.ConnectionState == 0 || elapsed >= 45)
                     {
                         watcher.Stop();
                         _connectionWatchers.Remove(tab);
-                        tab.IsConnected = false;
-                        StatusText.Text = elapsed >= 45 ? $"Timed out waiting for RDP authentication · {host}" : $"RDP could not connect · {host}";
-                        UpdateSummary();
+                        if (tab.IsConnected)
+                            HandleSessionEnded(tab, ax, $"The connection to {host} was lost.");
+                        else
+                        {
+                            tab.IsConnecting = false;
+                            CloseSessionContent(tab);
+                            SetSessionContent(tab, MakeConnectionPlaceholder("RDP connection failed", elapsed >= 45 ? $"Timed out waiting for RDP authentication · {host}" : $"RDP could not connect · {host}", "Disconnected", tab));
+                            StatusText.Text = elapsed >= 45 ? $"Timed out waiting for RDP authentication · {host}" : $"RDP could not connect · {host}";
+                        }
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
                     watcher.Stop();
                     _connectionWatchers.Remove(tab);
+                    if (tab.IsConnected)
+                        HandleSessionEnded(tab, ax, $"The connection to {host} was lost: {ex.Message}");
+                    else
+                    {
+                        tab.IsConnecting = false;
+                        CloseSessionContent(tab);
+                        SetSessionContent(tab, MakeConnectionPlaceholder("RDP connection failed", $"Could not determine the connection state: {ex.Message}", "Disconnected", tab));
+                        StatusText.Text = $"Could not determine RDP connection state · {host}: {ex.Message}";
+                    }
                 }
             };
             _connectionWatchers[tab] = watcher;
             watcher.Start();
-            await SaveBookmarkForConnectionAsync(host);
+            sessionStarted = true;
         }
         catch (OperationCanceledException)
         {
-            var error = MakeConnectionPlaceholder("RDP host did not respond", $"Timed out checking {host}:{port}. Check VPN/firewall and try again.", "Unavailable");
-            tab.Content = error;
-            tabItem.Content = error;
+            CloseSessionContent(tab);
+            SetSessionContent(tab, MakeConnectionPlaceholder("RDP host did not respond", $"Timed out checking {host}:{port}. Check VPN/firewall and try again.", "Unavailable", tab));
             StatusText.Text = $"Timed out connecting to {host}:{port}.";
         }
         catch (Exception ex)
         {
             CloseSessionContent(tab);
-            var error = MakeConnectionPlaceholder("Could not start RDP", ex.Message, "Connection error");
-            tab.Content = error;
-            tabItem.Content = error;
+            SetSessionContent(tab, MakeConnectionPlaceholder("Could not start RDP", ex.Message, "Connection error", tab));
             StatusText.Text = $"RDP error · {ex.GetType().Name}: {ex.Message}";
         }
+        finally
+        {
+            if (!sessionStarted)
+                tab.IsConnecting = false;
+            UpdateSessionContentMargin();
+            UpdateSummary();
+        }
+    }
 
-        UpdateSummary();
+    private async Task ReconnectSessionAsync(SessionTab tab)
+    {
+        StatusText.Text = $"Reconnecting to {tab.Host}…";
+        await StartSessionAsync(tab, "");
     }
 
     private async Task SaveBookmarkForConnectionAsync(string host)
@@ -240,7 +282,7 @@ public partial class MainWindow : Window
         await SaveBookmarksAsync();
     }
 
-    private static FrameworkElement MakeConnectionPlaceholder(string title, string detail, string status)
+    private FrameworkElement MakeConnectionPlaceholder(string title, string detail, string status, SessionTab? reconnectTab = null)
     {
         var panel = new StackPanel { HorizontalAlignment = WpfHorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 500 };
         panel.Children.Add(new Border
@@ -250,13 +292,61 @@ public partial class MainWindow : Window
         });
         panel.Children.Add(new TextBlock { Text = title, Foreground = WpfBrushes.White, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = WpfHorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) });
         panel.Children.Add(new TextBlock { Text = detail, Foreground = new SolidColorBrush(WpfColor.FromRgb(154, 162, 178)), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 0) });
+        if (reconnectTab is not null)
+        {
+            var reconnectButton = new WpfButton
+            {
+                Content = "Reconnect",
+                Padding = new Thickness(16, 8, 16, 8),
+                Margin = new Thickness(0, 16, 0, 0),
+                Background = (WpfBrush)FindResource("AccentBrush"),
+                BorderBrush = (WpfBrush)FindResource("AccentBrush"),
+                FontWeight = FontWeights.SemiBold,
+                Tag = reconnectTab
+            };
+            System.Windows.Automation.AutomationProperties.SetName(reconnectButton, $"Reconnect to {reconnectTab.Host}");
+            reconnectButton.Click += async (_, _) => await ReconnectSessionAsync(reconnectTab);
+            panel.Children.Add(reconnectButton);
+        }
         return panel;
+    }
+
+    private void SetSessionConnected(SessionTab tab, bool connected)
+    {
+        tab.IsConnected = connected;
+        if (_sessionIndicators.TryGetValue(tab, out var indicator))
+            indicator.Foreground = connected
+                ? new SolidColorBrush(WpfColor.FromRgb(102, 213, 160))
+                : new SolidColorBrush(WpfColor.FromRgb(154, 162, 178));
+        UpdateSummary();
+        UpdateSessionContentMargin();
+    }
+
+    private void SetSessionContent(SessionTab tab, FrameworkElement content)
+    {
+        tab.Content = content;
+        if (_sessionItems.TryGetValue(tab, out var tabItem))
+            tabItem.Content = content;
+    }
+
+    private void HandleSessionEnded(SessionTab tab, RdpActiveXHost rdpHost, string message)
+    {
+        if (tab.Content is not WindowsFormsHost { Child: RdpActiveXHost currentHost } || currentHost != rdpHost)
+            return;
+
+        tab.IsConnecting = false;
+        CloseSessionContent(tab);
+        SetSessionContent(tab, MakeConnectionPlaceholder("Session disconnected", message, "Disconnected", tab));
+        StatusText.Text = $"{tab.Title}: {message}";
     }
 
     private void SessionsTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (e.Source == SessionsTabs && SessionsTabs.SelectedItem is TabItem { Tag: SessionTab })
+        if (e.Source == SessionsTabs)
+        {
             UpdateSummary();
+            UpdateSessionContentMargin();
+        }
     }
 
     private void ResizeRdpHost(RdpActiveXHost rdpHost, WindowsFormsHost hostView)
@@ -278,6 +368,21 @@ public partial class MainWindow : Window
 
     private IntPtr WindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (message == 0x0084 && WindowState == WindowState.Normal && ResizeMode != ResizeMode.NoResize)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var hitTest = NativeWindowMethods.GetResizeHitTest(
+                hwnd,
+                lParam,
+                (int)Math.Ceiling(8 * dpi.DpiScaleX),
+                (int)Math.Ceiling(8 * dpi.DpiScaleY));
+            if (hitTest != IntPtr.Zero)
+            {
+                handled = true;
+                return hitTest;
+            }
+        }
+
         if (message == 0x0024 && NativeWindowMethods.SetMaximizedBounds(hwnd, lParam))
         {
             handled = true;
@@ -339,7 +444,20 @@ public partial class MainWindow : Window
 
     private void CloseWindow_Click(object sender, RoutedEventArgs e) => Close();
 
-    private void Window_StateChanged(object? sender, EventArgs e) => MaximizeButton.Content = WindowState == WindowState.Maximized ? "❐" : "□";
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        MaximizeButton.Content = WindowState == WindowState.Maximized ? "❐" : "□";
+        UpdateSessionContentMargin();
+    }
+
+    private void UpdateSessionContentMargin()
+    {
+        var hasActiveSession = SessionsTabs.SelectedItem is TabItem { Tag: SessionTab session }
+            && (session.IsConnected || session.IsConnecting);
+        SessionContentPresenter.Margin = WindowState == WindowState.Normal && hasActiveSession
+            ? new Thickness(8, 0, 8, 8)
+            : new Thickness(0);
+    }
 
     private void CloseSession_Click(object sender, RoutedEventArgs e)
     {
@@ -352,6 +470,7 @@ public partial class MainWindow : Window
         CloseSessionContent(tab);
         if (_sessionItems.Remove(tab, out var tabItem))
             SessionsTabs.Items.Remove(tabItem);
+        _sessionIndicators.Remove(tab);
         _sessions.Remove(tab);
         if (_sessions.Count == 0) SessionsTabs.SelectedItem = ConnectionsTab;
         UpdateSummary();
@@ -371,7 +490,7 @@ public partial class MainWindow : Window
         }
         catch { /* Best-effort ActiveX teardown during tab close/window shutdown. */ }
         tab.Content = null;
-        tab.IsConnected = false;
+        SetSessionConnected(tab, false);
     }
 
     private void UpdateSummary()

@@ -63,6 +63,6 @@
                 </TabControl>
             </DockPanel>
         </Border>
-        <ContentPresenter Grid.Row="1" Content="{Binding SelectedItem.Content, ElementName=SessionsTabs}" />
+        <ContentPresenter x:Name="SessionContentPresenter" Grid.Row="1" Margin="0" Content="{Binding SelectedItem.Content, ElementName=SessionsTabs}" />
     </Grid>
 </Window>
