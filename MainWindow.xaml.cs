@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SessionsTabs.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(TitleBar_MouseLeftButtonDown), true);
         SessionsTabs.ItemsSource = _sessions;
         BookmarksList.ItemsSource = _bookmarks;
     }
@@ -316,18 +317,42 @@ public partial class MainWindow : Window
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton != MouseButton.Left || IsInteractiveTitleSource(e.OriginalSource as DependencyObject)) return;
+        if (e.ChangedButton != MouseButton.Left) return;
+
+        var source = e.OriginalSource as DependencyObject;
+        if (e.ClickCount == 2 && IsTabHeaderSource(source))
+        {
+            e.Handled = true;
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            return;
+        }
+
+        if (IsInteractiveTitleSource(source)) return;
         if (e.ClickCount == 2)
             WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
         else if (e.ButtonState == MouseButtonState.Pressed)
+        {
+            e.Handled = true;
             DragMove();
+        }
+    }
+
+    private bool IsTabHeaderSource(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is System.Windows.Controls.Primitives.ButtonBase) return false;
+            if (ReferenceEquals(source, SessionsTabs)) return true;
+            source = source is Visual ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
+        }
+        return false;
     }
 
     private bool IsInteractiveTitleSource(DependencyObject? source)
     {
         while (source is not null)
         {
-            if (source is System.Windows.Controls.Primitives.ButtonBase or TabItem or System.Windows.Controls.TabControl)
+            if (source is System.Windows.Controls.Primitives.ButtonBase or TabItem)
                 return true;
             if (ReferenceEquals(source, SessionsTabs.Parent)) break;
             source = source is Visual ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
