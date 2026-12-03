@@ -13,10 +13,13 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
     private int _lastRequestedHeight;
     private int _resizeRetriesRemaining;
     private bool _loginCompleted;
+    private int _keyboardHookPreference = 2;
+    private bool _isFullScreen;
 
     public event EventHandler? LoginCompleted;
     public event EventHandler<string>? ResizeDiagnostics;
     public event EventHandler<string>? SessionEnded;
+    public event Action<object?, Forms.Keys>? FullScreenShortcutPressed;
 
     public RdpActiveXHost()
     {
@@ -188,7 +191,7 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         }
     }
 
-    public void ConnectTo(string host, int port, string username, string password, int width, int height)
+    public void ConnectTo(string host, int port, string username, string password, int width, int height, string gatewayHost, int gatewayUsageMethod, bool redirectClipboard, int keyboardHookMode)
     {
         width = Math.Clamp(width, 640, 8192);
         height = Math.Clamp(height, 480, 8192);
@@ -202,6 +205,13 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         AdvancedSettings9.EnableCredSspSupport = true;
         AdvancedSettings9.AuthenticationLevel = 2;
         AdvancedSettings9.SmartSizing = false;
+        AdvancedSettings9.RedirectClipboard = redirectClipboard;
+        _keyboardHookPreference = Math.Clamp(keyboardHookMode, 0, 2);
+        _isFullScreen = false;
+        ApplyKeyboardHookMode();
+        TransportSettings4.GatewayHostname = gatewayHost;
+        TransportSettings4.GatewayUsageMethod = string.IsNullOrWhiteSpace(gatewayHost) ? 0u : (uint)Math.Clamp(gatewayUsageMethod, 1, 3);
+        TransportSettings4.GatewayProfileUsageMethod = 1u;
         _lastDisplayWidth = 0;
         _lastDisplayHeight = 0;
         _lastRequestedWidth = 0;
@@ -213,6 +223,31 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
     }
 
     public int ConnectionState => Connected;
+
+    public void SetFullScreen(bool fullScreen)
+    {
+        _isFullScreen = fullScreen;
+        ApplyKeyboardHookMode();
+    }
+
+    private void ApplyKeyboardHookMode()
+    {
+        var mode = _keyboardHookPreference == 2
+            ? (_isFullScreen ? 1 : 0)
+            : _keyboardHookPreference;
+        SecuredSettings3.KeyboardHookMode = mode;
+    }
+
+    protected override bool ProcessCmdKey(ref Forms.Message msg, Forms.Keys keyData)
+    {
+        var key = keyData & Forms.Keys.KeyCode;
+        if (key == Forms.Keys.F11 || (key == Forms.Keys.Escape && _isFullScreen))
+        {
+            FullScreenShortcutPressed?.Invoke(this, key);
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
 
     public void DisconnectSession()
     {

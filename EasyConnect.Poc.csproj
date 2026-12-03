@@ -9,9 +9,11 @@
     <Nullable>enable</Nullable>
     <AssemblyName>EasyConnect.Poc</AssemblyName>
     <RootNamespace>EasyConnect.Poc</RootNamespace>
+    <ApplicationIcon>Assets\EasyConnect.ico</ApplicationIcon>
     <COMReferenceWrapperTool>aximp</COMReferenceWrapperTool>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Assets\EasyConnect.ico" />
     <Reference Include="MSTSCLib">
       <HintPath>Interop\MSTSCLib.dll</HintPath>
       <Private>true</Private>

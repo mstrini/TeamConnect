@@ -39,6 +39,19 @@ internal static class NativeWindowMethods
         public uint Flags;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPlacement
+    {
+        public uint Length;
+        public uint Flags;
+        public uint ShowCommand;
+        public NativePoint MinPosition;
+        public NativePoint MaxPosition;
+        public NativeRect NormalPosition;
+    }
+
+    internal readonly record struct WindowBounds(int Left, int Top, int Width, int Height, bool IsMaximized);
+
     [DllImport("user32.dll")]
     internal static extern bool ReleaseCapture();
 
@@ -53,6 +66,59 @@ internal static class NativeWindowMethods
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowPlacement", SetLastError = true)]
+    private static extern bool GetWindowPlacementNative(IntPtr hWnd, ref WindowPlacement placement);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowPlacement", SetLastError = true)]
+    private static extern bool SetWindowPlacementNative(IntPtr hWnd, ref WindowPlacement placement);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowPos", SetLastError = true)]
+    private static extern bool SetWindowPosition(IntPtr hWnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+
+    internal static bool SetWindowBounds(IntPtr hWnd, int left, int top, int width, int height) =>
+        SetWindowPosition(hWnd, IntPtr.Zero, left, top, width, height, 0x0014);
+
+    internal static bool TryGetActualWindowBounds(IntPtr hWnd, out WindowBounds bounds)
+    {
+        if (!GetWindowRect(hWnd, out var rect))
+        {
+            bounds = default;
+            return false;
+        }
+
+        bounds = new WindowBounds(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, false);
+        return true;
+    }
+
+    internal static bool TryGetWindowBounds(IntPtr hWnd, out WindowBounds bounds)
+    {
+        var placement = new WindowPlacement { Length = (uint)Marshal.SizeOf<WindowPlacement>() };
+        if (!GetWindowPlacementNative(hWnd, ref placement))
+        {
+            bounds = default;
+            return false;
+        }
+
+        bounds = new WindowBounds(
+            placement.NormalPosition.Left,
+            placement.NormalPosition.Top,
+            placement.NormalPosition.Right - placement.NormalPosition.Left,
+            placement.NormalPosition.Bottom - placement.NormalPosition.Top,
+            placement.ShowCommand == 3);
+        return true;
+    }
+
+    internal static bool SetNormalWindowBounds(IntPtr hWnd, int left, int top, int width, int height)
+    {
+        var placement = new WindowPlacement
+        {
+            Length = (uint)Marshal.SizeOf<WindowPlacement>(),
+            ShowCommand = 1,
+            NormalPosition = new NativeRect { Left = left, Top = top, Right = left + width, Bottom = top + height }
+        };
+        return SetWindowPlacementNative(hWnd, ref placement);
+    }
 
     internal static IntPtr GetResizeHitTest(IntPtr hWnd, IntPtr lParam, int horizontalBorder, int verticalBorder)
     {

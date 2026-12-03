@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using System.Windows.Media;
+using System.Windows.Data;
 using System.Windows.Forms.Integration;
 using EasyConnect.Poc.Models;
 using EasyConnect.Poc.Services;
@@ -20,36 +21,74 @@ using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 using WpfMessageBox = System.Windows.MessageBox;
 using WpfButton = System.Windows.Controls.Button;
 using WpfTextBox = System.Windows.Controls.TextBox;
+using WpfComboBox = System.Windows.Controls.ComboBox;
+using WpfCheckBox = System.Windows.Controls.CheckBox;
 
 namespace EasyConnect.Poc;
 
 public partial class MainWindow : Window
 {
+    private const string AllFolders = "All folders";
     private readonly ObservableCollection<SessionTab> _sessions = [];
     private readonly ObservableCollection<RdpBookmark> _bookmarks = [];
+    private readonly ObservableCollection<string> _folders = [];
+    private string _selectedBookmarkFolder = AllFolders;
+    private System.Windows.Point _bookmarkDragStart;
+    private RdpBookmark? _draggedBookmark;
     private readonly Dictionary<SessionTab, TabItem> _sessionItems = [];
     private readonly Dictionary<SessionTab, TextBlock> _sessionIndicators = [];
     private readonly BookmarkStore _bookmarkStore = new();
+    private readonly FolderStore _folderStore = new();
+    private readonly WindowPlacementStore _windowPlacementStore = new();
     private readonly Dictionary<SessionTab, DispatcherTimer> _connectionWatchers = [];
+    private ICollectionView? _bookmarkView;
     private bool _ready;
+    private bool _isClosing;
+    private WindowState _lastNonMinimizedState = WindowState.Normal;
+    private SessionTab? _fullScreenSession;
+    private FullScreenOverlayWindow? _fullScreenOverlay;
+    private NativeWindowMethods.WindowBounds? _fullScreenRestoreBounds;
+    private string _fullScreenMonitor = "";
+    private bool _fullScreenWasTopmost;
+    private ResizeMode _fullScreenRestoreResizeMode;
+    private double _fullScreenRestoreCaptionHeight;
+    private Thickness _fullScreenRestoreResizeBorder;
 
     public MainWindow()
     {
         InitializeComponent();
         SessionsTabs.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(TitleBar_MouseLeftButtonDown), true);
-        BookmarksList.ItemsSource = _bookmarks;
+        _bookmarkView = CollectionViewSource.GetDefaultView(_bookmarks);
+        _bookmarkView.Filter = BookmarkMatchesFilter;
+        _bookmarkView.SortDescriptions.Add(new SortDescription(nameof(RdpBookmark.Label), ListSortDirection.Ascending));
+        _bookmarkView.SortDescriptions.Add(new SortDescription(nameof(RdpBookmark.Host), ListSortDirection.Ascending));
+        BookmarkTiles.ItemsSource = _bookmarkView;
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         try
         {
-            foreach (var bookmark in await _bookmarkStore.LoadAsync())
-                _bookmarks.Add(bookmark);
+            RestoreWindowPlacement(await _windowPlacementStore.LoadAsync());
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Could not load bookmarks: {ex.Message}";
+            StatusText.Text = $"Could not restore window placement: {ex.Message}";
+        }
+
+        try
+        {
+            foreach (var folder in await _folderStore.LoadAsync())
+                EnsureFolderExists(folder);
+            foreach (var bookmark in await _bookmarkStore.LoadAsync())
+            {
+                _bookmarks.Add(bookmark);
+                EnsureFolderExists(bookmark.Folder);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not load bookmarks and folders: {ex.Message}";
         }
 
         _ready = true;
@@ -57,8 +96,11 @@ public partial class MainWindow : Window
         if (_bookmarks.Count == 0)
         {
             _bookmarks.Add(new RdpBookmark { Name = "Office desktop", Host = "desktop-shoccll", Folder = "Favorites" });
+            EnsureFolderExists("Favorites");
             await SaveBookmarksAsync();
         }
+        RefreshFolderTree();
+        UpdateBookmarkView();
         UpdateSummary();
     }
 
@@ -88,6 +130,18 @@ public partial class MainWindow : Window
         header.Children.Add(closeButton);
 
         var tabItem = new TabItem { Header = header, Tag = tab };
+        var fullScreenMenuItem = new System.Windows.Controls.MenuItem { Header = "Enter full screen (F11)" };
+        var tabContextMenu = new System.Windows.Controls.ContextMenu();
+        tabContextMenu.Items.Add(fullScreenMenuItem);
+        header.ContextMenu = tabContextMenu;
+        header.ContextMenuOpening += (_, _) =>
+        {
+            SessionsTabs.SelectedItem = tabItem;
+            fullScreenMenuItem.Header = ReferenceEquals(_fullScreenSession, tab)
+                ? "Exit full screen (F11 / Esc)"
+                : "Enter full screen (F11)";
+        };
+        fullScreenMenuItem.Click += (_, _) => ToggleFullScreen(tab);
         System.Windows.Automation.AutomationProperties.SetName(tabItem, title);
         _sessions.Add(tab);
         _sessionItems.Add(tab, tabItem);
@@ -128,7 +182,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var selectedBookmark = BookmarksList.SelectedItem as RdpBookmark;
+        var selectedBookmark = BookmarkTiles.SelectedItem as RdpBookmark;
         var port = selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase)
             ? selectedBookmark.Port
             : 3389;
@@ -140,8 +194,15 @@ public partial class MainWindow : Window
         var tab = AddSession(title, port);
         tab.Host = host;
         tab.Username = username;
+        if (selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase))
+        {
+            tab.GatewayHost = selectedBookmark.GatewayHost;
+            tab.GatewayUsageMethod = selectedBookmark.GatewayUsageMethod;
+            tab.RedirectClipboard = selectedBookmark.RedirectClipboard;
+            tab.KeyboardHookMode = selectedBookmark.KeyboardHookMode;
+        }
         await StartSessionAsync(tab, password);
-        await SaveBookmarkForConnectionAsync(host);
+        await SaveBookmarkForConnectionAsync(tab);
     }
 
     private async Task StartSessionAsync(SessionTab tab, string password)
@@ -155,20 +216,25 @@ public partial class MainWindow : Window
         var host = tab.Host;
         var port = tab.Port;
         var username = tab.Username;
+        var endpointHost = string.IsNullOrWhiteSpace(tab.GatewayHost) ? host : tab.GatewayHost;
+        var endpointPort = string.IsNullOrWhiteSpace(tab.GatewayHost) ? port : 443;
         SetSessionConnected(tab, false);
-        SetSessionContent(tab, MakeConnectionPlaceholder("Checking RDP service…", $"Testing {host}:{port}", "Connecting"));
-        StatusText.Text = $"Checking RDP availability on {host}:{port}…";
+        SetSessionContent(tab, MakeConnectionPlaceholder("Checking RDP service…", $"Testing {endpointHost}:{endpointPort}", "Connecting"));
+        StatusText.Text = string.IsNullOrWhiteSpace(tab.GatewayHost)
+            ? $"Checking RDP availability on {endpointHost}:{endpointPort}…"
+            : $"Checking RD Gateway availability on {endpointHost}:{endpointPort}…";
 
         try
         {
             using var tcp = new TcpClient();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await tcp.ConnectAsync(host, port, timeout.Token);
+            await tcp.ConnectAsync(endpointHost, endpointPort, timeout.Token);
 
             var ax = new RdpActiveXHost();
             ax.LoginCompleted += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ax.ResizeRemoteDesktop));
             ax.ResizeDiagnostics += (_, message) => Dispatcher.BeginInvoke(new Action(() => StatusText.Text = message));
             ax.SessionEnded += (_, message) => Dispatcher.BeginInvoke(new Action(() => HandleSessionEnded(tab, ax, message)));
+            ax.FullScreenShortcutPressed += (_, key) => Dispatcher.BeginInvoke(new Action(() => HandleFullScreenShortcut(tab, key)));
             var hostView = new WindowsFormsHost { Child = ax, Background = WpfBrushes.Black, HorizontalAlignment = WpfHorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(0) };
             SetSessionContent(tab, hostView);
             hostView.SizeChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() => ResizeRdpHost(ax, hostView)));
@@ -189,7 +255,7 @@ public partial class MainWindow : Window
                 }
             }
             tab.Username = username;
-            ax.ConnectTo(host, port, username, password, Math.Max(640, ax.Width), Math.Max(480, ax.Height));
+            ax.ConnectTo(host, port, username, password, Math.Max(640, ax.Width), Math.Max(480, ax.Height), tab.GatewayHost, tab.GatewayUsageMethod, tab.RedirectClipboard, tab.KeyboardHookMode);
             PasswordBox.Clear();
 
             var watcher = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -245,14 +311,14 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             CloseSessionContent(tab);
-            SetSessionContent(tab, MakeConnectionPlaceholder("RDP host did not respond", $"Timed out checking {host}:{port}. Check VPN/firewall and try again.", "Unavailable", tab));
-            StatusText.Text = $"Timed out connecting to {host}:{port}.";
+            SetSessionContent(tab, MakeConnectionPlaceholder("RDP endpoint did not respond", $"Timed out checking {endpointHost}:{endpointPort}. Check network/firewall settings and try again.", "Unavailable", tab));
+            StatusText.Text = $"Timed out connecting to {endpointHost}:{endpointPort}.";
         }
         catch (Exception ex)
         {
             CloseSessionContent(tab);
             SetSessionContent(tab, MakeConnectionPlaceholder("Could not start RDP", ex.Message, "Connection error", tab));
-            StatusText.Text = $"RDP error · {ex.GetType().Name}: {ex.Message}";
+            StatusText.Text = $"RDP connection error · {endpointHost}:{endpointPort} · {ex.GetType().Name}: {ex.Message}";
         }
         finally
         {
@@ -269,18 +335,42 @@ public partial class MainWindow : Window
         await StartSessionAsync(tab, "");
     }
 
-    private async Task SaveBookmarkForConnectionAsync(string host)
+    private async Task SaveBookmarkForConnectionAsync(SessionTab tab)
     {
-        if (!_ready || _bookmarks.Any(b => string.Equals(b.Host, host, StringComparison.OrdinalIgnoreCase))) return;
-        _bookmarks.Add(new RdpBookmark
+        if (!_ready || _bookmarks.Any(bookmark => IsSameConnectionProfile(bookmark, tab))) return;
+        var bookmark = new RdpBookmark
         {
-            Host = host,
-            Name = host.Equals("desktop-shoccll", StringComparison.OrdinalIgnoreCase) ? "Office desktop" : host,
-            Username = UsernameBox.Text.Trim(),
-            Folder = "Favorites"
-        });
+            Host = tab.Host,
+            Name = tab.Host.Equals("desktop-shoccll", StringComparison.OrdinalIgnoreCase) ? "Office desktop" : tab.Host,
+            Username = tab.Username,
+            Folder = "Favorites",
+            GatewayHost = tab.GatewayHost,
+            GatewayUsageMethod = tab.GatewayUsageMethod,
+            RedirectClipboard = tab.RedirectClipboard,
+            KeyboardHookMode = tab.KeyboardHookMode
+        };
+        _bookmarks.Add(bookmark);
+        EnsureFolderExists(bookmark.Folder);
         await SaveBookmarksAsync();
     }
+
+    private static bool IsSameConnectionProfile(RdpBookmark bookmark, SessionTab session) =>
+        string.Equals(bookmark.Host, session.Host, StringComparison.OrdinalIgnoreCase)
+        && bookmark.Port == session.Port
+        && string.Equals(bookmark.Username, session.Username, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(bookmark.GatewayHost, session.GatewayHost, StringComparison.OrdinalIgnoreCase)
+        && bookmark.GatewayUsageMethod == session.GatewayUsageMethod
+        && bookmark.RedirectClipboard == session.RedirectClipboard
+        && bookmark.KeyboardHookMode == session.KeyboardHookMode;
+
+    private static bool IsSameConnectionProfile(RdpBookmark left, RdpBookmark right) =>
+        string.Equals(left.Host, right.Host, StringComparison.OrdinalIgnoreCase)
+        && left.Port == right.Port
+        && string.Equals(left.Username, right.Username, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(left.GatewayHost, right.GatewayHost, StringComparison.OrdinalIgnoreCase)
+        && left.GatewayUsageMethod == right.GatewayUsageMethod
+        && left.RedirectClipboard == right.RedirectClipboard
+        && left.KeyboardHookMode == right.KeyboardHookMode;
 
     private FrameworkElement MakeConnectionPlaceholder(string title, string detail, string status, SessionTab? reconnectTab = null)
     {
@@ -334,6 +424,8 @@ public partial class MainWindow : Window
         if (tab.Content is not WindowsFormsHost { Child: RdpActiveXHost currentHost } || currentHost != rdpHost)
             return;
 
+        if (ReferenceEquals(_fullScreenSession, tab))
+            ExitFullScreen();
         tab.IsConnecting = false;
         CloseSessionContent(tab);
         SetSessionContent(tab, MakeConnectionPlaceholder("Session disconnected", message, "Disconnected", tab));
@@ -346,6 +438,19 @@ public partial class MainWindow : Window
         {
             UpdateSummary();
             UpdateSessionContentMargin();
+        }
+    }
+
+    private void SessionsTabs_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Middle) return;
+        var source = e.OriginalSource as DependencyObject;
+        while (source is not null and not TabItem)
+            source = source is Visual ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
+        if (source is TabItem { Tag: SessionTab tab })
+        {
+            e.Handled = true;
+            RemoveSession(tab);
         }
     }
 
@@ -364,6 +469,143 @@ public partial class MainWindow : Window
     private void Window_SourceInitialized(object? sender, EventArgs e)
     {
         HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WindowProc);
+    }
+
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.F11 && SessionsTabs.SelectedItem is TabItem { Tag: SessionTab tab })
+        {
+            HandleFullScreenShortcut(tab, Forms.Keys.F11);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && _fullScreenSession is not null)
+        {
+            HandleFullScreenShortcut(_fullScreenSession, Forms.Keys.Escape);
+            e.Handled = true;
+        }
+    }
+
+    private void HandleFullScreenShortcut(SessionTab? tab, Forms.Keys key)
+    {
+        if (key == Forms.Keys.Escape)
+        {
+            if (_fullScreenSession is not null)
+                ExitFullScreen();
+            return;
+        }
+
+        if (tab is not null)
+            ToggleFullScreen(tab);
+    }
+
+    private void ToggleFullScreen(SessionTab tab)
+    {
+        if (ReferenceEquals(_fullScreenSession, tab))
+        {
+            ExitFullScreen();
+            return;
+        }
+
+        if (_fullScreenSession is not null)
+            ExitFullScreen();
+
+        if (tab.Content is not WindowsFormsHost { Child: RdpActiveXHost rdpHost })
+        {
+            StatusText.Text = "Full screen is available when an RDP session is open.";
+            return;
+        }
+
+        var handle = new WindowInteropHelper(this).Handle;
+        if (!NativeWindowMethods.TryGetWindowBounds(handle, out var bounds))
+            throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+
+        var screen = Forms.Screen.FromHandle(handle);
+        var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(this)
+            ?? throw new InvalidOperationException("The window chrome is not available.");
+        _fullScreenRestoreBounds = bounds;
+        _fullScreenMonitor = screen.DeviceName;
+        _fullScreenWasTopmost = Topmost;
+        _fullScreenRestoreResizeMode = ResizeMode;
+        _fullScreenRestoreCaptionHeight = chrome.CaptionHeight;
+        _fullScreenRestoreResizeBorder = chrome.ResizeBorderThickness;
+        _fullScreenSession = tab;
+        rdpHost.SetFullScreen(true);
+
+        try
+        {
+            WindowState = WindowState.Normal;
+            ResizeMode = ResizeMode.NoResize;
+            Topmost = true;
+            chrome.CaptionHeight = 0;
+            chrome.ResizeBorderThickness = new Thickness(0);
+            WindowChromeArea.Visibility = Visibility.Collapsed;
+            MainLayout.RowDefinitions[0].Height = new GridLength(0);
+            UpdateSessionContentMargin();
+            UpdateLayout();
+            if (!NativeWindowMethods.SetWindowBounds(handle, screen.Bounds.Left, screen.Bounds.Top, screen.Bounds.Width, screen.Bounds.Height))
+                throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+            _fullScreenOverlay = new FullScreenOverlayWindow(this, screen, tab.Title, tab.Host);
+            _fullScreenOverlay.MinimizeRequested += (_, _) => WindowState = WindowState.Minimized;
+            _fullScreenOverlay.ExitRequested += (_, _) => ExitFullScreen();
+            _fullScreenOverlay.ShowOnScreen();
+            StatusText.Text = $"Full screen · {tab.Title} · use the top-edge bar to minimize or exit";
+        }
+        catch
+        {
+            ExitFullScreen();
+            throw;
+        }
+    }
+
+    private void ExitFullScreen()
+    {
+        var session = _fullScreenSession;
+        if (session is null) return;
+
+        _fullScreenSession = null;
+        if (_fullScreenOverlay is { } overlay)
+        {
+            _fullScreenOverlay = null;
+            overlay.Close();
+        }
+        if (session.Content is WindowsFormsHost { Child: RdpActiveXHost rdpHost })
+            rdpHost.SetFullScreen(false);
+
+        WindowChromeArea.Visibility = Visibility.Visible;
+        MainLayout.RowDefinitions[0].Height = new GridLength(40);
+        ResizeMode = _fullScreenRestoreResizeMode;
+        Topmost = _fullScreenWasTopmost;
+        var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(this);
+        if (chrome is not null)
+        {
+            chrome.CaptionHeight = _fullScreenRestoreCaptionHeight;
+            chrome.ResizeBorderThickness = _fullScreenRestoreResizeBorder;
+        }
+
+        WindowState = WindowState.Normal;
+        if (_fullScreenRestoreBounds is { } bounds)
+        {
+            var screens = Forms.Screen.AllScreens;
+            if (screens.Length > 0)
+            {
+                var target = screens.FirstOrDefault(candidate => string.Equals(candidate.DeviceName, _fullScreenMonitor, StringComparison.OrdinalIgnoreCase));
+                var fallback = target is null;
+                target ??= Forms.Screen.PrimaryScreen ?? screens[0];
+                var work = target.WorkingArea;
+                var width = Math.Clamp(bounds.Width, Math.Min((int)MinWidth, work.Width), work.Width);
+                var height = Math.Clamp(bounds.Height, Math.Min((int)MinHeight, work.Height), work.Height);
+                var left = fallback ? work.Left + (work.Width - width) / 2 : Math.Clamp(bounds.Left, work.Left, work.Right - width);
+                var top = fallback ? work.Top + (work.Height - height) / 2 : Math.Clamp(bounds.Top, work.Top, work.Bottom - height);
+                var handle = new WindowInteropHelper(this).Handle;
+                if (!NativeWindowMethods.SetNormalWindowBounds(handle, left, top, width, height))
+                    throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+                if (bounds.IsMaximized)
+                    WindowState = WindowState.Maximized;
+            }
+        }
+
+        _fullScreenRestoreBounds = null;
+        UpdateSessionContentMargin();
     }
 
     private IntPtr WindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -446,15 +688,51 @@ public partial class MainWindow : Window
 
     private void Window_StateChanged(object? sender, EventArgs e)
     {
+        if (WindowState != WindowState.Minimized)
+            _lastNonMinimizedState = WindowState;
         MaximizeButton.Content = WindowState == WindowState.Maximized ? "❐" : "□";
+        if (_fullScreenSession is not null && _fullScreenOverlay is not null)
+        {
+            if (WindowState == WindowState.Minimized)
+                _fullScreenOverlay.HideForOwnerMinimized();
+            else
+                _fullScreenOverlay.ShowOnScreen();
+        }
         UpdateSessionContentMargin();
+    }
+
+    private void RestoreWindowPlacement(WindowPlacementSettings? saved)
+    {
+        if (saved is null || !IsLoaded) return;
+        var screens = Forms.Screen.AllScreens;
+        if (screens.Length == 0) return;
+
+        var target = screens.FirstOrDefault(screen => string.Equals(screen.DeviceName, saved.MonitorDeviceName, StringComparison.OrdinalIgnoreCase));
+        var fallback = target is null;
+        target ??= Forms.Screen.PrimaryScreen ?? screens[0];
+        var work = target.WorkingArea;
+        var minWidth = Math.Min((int)MinWidth, work.Width);
+        var minHeight = Math.Min((int)MinHeight, work.Height);
+        var width = Math.Clamp(saved.Width, minWidth, work.Width);
+        var height = Math.Clamp(saved.Height, minHeight, work.Height);
+        var left = fallback ? work.Left + (work.Width - width) / 2 : Math.Clamp(saved.Left, work.Left, work.Right - width);
+        var top = fallback ? work.Top + (work.Height - height) / 2 : Math.Clamp(saved.Top, work.Top, work.Bottom - height);
+
+        WindowState = WindowState.Normal;
+        var handle = new WindowInteropHelper(this).Handle;
+        if (!NativeWindowMethods.SetNormalWindowBounds(handle, left, top, width, height))
+            throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+        if (saved.IsMaximized)
+            WindowState = WindowState.Maximized;
     }
 
     private void UpdateSessionContentMargin()
     {
         var hasActiveSession = SessionsTabs.SelectedItem is TabItem { Tag: SessionTab session }
             && (session.IsConnected || session.IsConnecting);
-        SessionContentPresenter.Margin = WindowState == WindowState.Normal && hasActiveSession
+        SessionContentPresenter.Margin = _fullScreenSession is not null
+            ? new Thickness(0)
+            : WindowState == WindowState.Normal && hasActiveSession
             ? new Thickness(8, 0, 8, 8)
             : new Thickness(0);
     }
@@ -467,6 +745,8 @@ public partial class MainWindow : Window
 
     private void RemoveSession(SessionTab tab)
     {
+        if (ReferenceEquals(_fullScreenSession, tab))
+            ExitFullScreen();
         CloseSessionContent(tab);
         if (_sessionItems.Remove(tab, out var tabItem))
             SessionsTabs.Items.Remove(tabItem);
@@ -503,111 +783,717 @@ public partial class MainWindow : Window
     {
         var bookmark = PromptForBookmark();
         if (bookmark is null) return;
+        EnsureFolderExists(bookmark.Folder);
+        bookmark.Order = _bookmarks.Where(existing => string.Equals(existing.Folder, bookmark.Folder, StringComparison.OrdinalIgnoreCase)).Select(existing => existing.Order).DefaultIfEmpty(-1).Max() + 1;
         _bookmarks.Add(bookmark);
-        await SaveBookmarksAsync();
+        _selectedBookmarkFolder = bookmark.Folder;
+        RefreshFolderTree();
+        UpdateBookmarkView();
+        if (!await SaveBookmarksAsync() || !await SaveFoldersAsync()) return;
         StatusText.Text = $"Saved bookmark · {bookmark.Label}";
     }
 
     private async void EditBookmark_Click(object sender, RoutedEventArgs e)
     {
-        if (BookmarksList.SelectedItem is not RdpBookmark current) return;
+        if (GetBookmarkFromSender(sender) is not { } current) return;
         var updated = PromptForBookmark(current);
         if (updated is null) return;
+        var folderChanged = !string.Equals(current.Folder, updated.Folder, StringComparison.OrdinalIgnoreCase);
         current.Name = updated.Name;
         current.Host = updated.Host;
         current.Username = updated.Username;
         current.Port = updated.Port;
         current.Folder = updated.Folder;
-        BookmarksList.Items.Refresh();
-        await SaveBookmarksAsync();
+        if (folderChanged)
+            current.Order = _bookmarks.Where(bookmark => !ReferenceEquals(bookmark, current) && string.Equals(bookmark.Folder, current.Folder, StringComparison.OrdinalIgnoreCase)).Select(bookmark => bookmark.Order).DefaultIfEmpty(-1).Max() + 1;
+        current.GatewayHost = updated.GatewayHost;
+        current.GatewayUsageMethod = updated.GatewayUsageMethod;
+        current.RedirectClipboard = updated.RedirectClipboard;
+        current.KeyboardHookMode = updated.KeyboardHookMode;
+        EnsureFolderExists(current.Folder);
+        RefreshFolderTree();
+        UpdateBookmarkView();
+        if (!await SaveBookmarksAsync()) return;
+        await SaveFoldersAsync();
     }
 
     private async void DeleteBookmark_Click(object sender, RoutedEventArgs e)
     {
-        if (BookmarksList.SelectedItem is not RdpBookmark selected) return;
-        if (WpfMessageBox.Show(this, $"Delete bookmark '{selected.Label}'?", "Delete bookmark", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (GetBookmarkFromSender(sender) is not { } selected) return;
+        if (!ConfirmDeleteBookmark(selected)) return;
         _bookmarks.Remove(selected);
+        RefreshFolderTree();
+        UpdateBookmarkView();
         await SaveBookmarksAsync();
+    }
+
+    private bool ConfirmDeleteBookmark(RdpBookmark bookmark)
+    {
+        var dialog = new Window
+        {
+            Title = "Delete connection?",
+            Owner = this,
+            Width = 430,
+            Height = 205,
+            MinWidth = 430,
+            MinHeight = 205,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Background = (WpfBrush)FindResource("PanelBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
+        };
+        var layout = new Grid { Margin = new Thickness(22) };
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.Children.Add(new TextBlock { Text = $"Delete ‘{bookmark.Label}’?", FontSize = 18, FontWeight = FontWeights.SemiBold });
+        var detail = new TextBlock
+        {
+            Text = $"This removes the saved connection to {bookmark.Host}.",
+            Foreground = (WpfBrush)FindResource("MutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 10, 0, 12)
+        };
+        Grid.SetRow(detail, 1);
+        layout.Children.Add(detail);
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
+        var cancel = new WpfButton { Content = "Cancel", MinWidth = 86, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        var delete = new WpfButton
+        {
+            Content = "Delete",
+            MinWidth = 86,
+            IsDefault = true,
+            Background = new SolidColorBrush(WpfColor.FromRgb(157, 56, 67)),
+            BorderBrush = new SolidColorBrush(WpfColor.FromRgb(187, 76, 86)),
+            Foreground = WpfBrushes.White
+        };
+        delete.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(delete);
+        Grid.SetRow(buttons, 2);
+        layout.Children.Add(buttons);
+        dialog.Content = layout;
+        return dialog.ShowDialog() == true;
     }
 
     private RdpBookmark? PromptForBookmark(RdpBookmark? existing = null)
     {
+        var workArea = SystemParameters.WorkArea;
+        var dialogHeight = Math.Min(860, Math.Floor(workArea.Height * 0.8));
         var dialog = new Window
         {
-            Title = existing is null ? "Add bookmark" : "Edit bookmark", Owner = this, Width = 420, Height = 380,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            Background = (WpfBrush)FindResource("PanelBrush"), Foreground = (WpfBrush)FindResource("TextBrush")
+            Title = existing is null ? "Add bookmark" : "Edit bookmark",
+            Owner = this,
+            Width = 560,
+            Height = dialogHeight,
+            MinWidth = 500,
+            MinHeight = Math.Min(600, dialogHeight),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.CanResize,
+            Background = (WpfBrush)FindResource("PanelBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
         };
-        var grid = new Grid { Margin = new Thickness(22) };
-        for (var i = 0; i < 10; i++) grid.RowDefinitions.Add(new RowDefinition { Height = i % 2 == 0 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
-        var name = new WpfTextBox { Text = existing?.Name ?? "", Margin = new Thickness(0, 5, 0, 8) };
-        var host = new WpfTextBox { Text = existing?.Host ?? HostBox.Text, Margin = new Thickness(0, 5, 0, 8) };
-        var username = new WpfTextBox { Text = existing?.Username ?? UsernameBox.Text, Margin = new Thickness(0, 5, 0, 8) };
-        var port = new WpfTextBox { Text = (existing?.Port ?? 3389).ToString(), Margin = new Thickness(0, 5, 0, 8) };
-        AddField(grid, 0, "Display name", name); AddField(grid, 2, "Computer / host", host); AddField(grid, 4, "Username (optional)", username); AddField(grid, 6, "RDP port", port);
-        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom };
-        var cancel = new WpfButton { Content = "Cancel", Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
-        var save = new WpfButton { Content = "Save bookmark", Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
-        buttons.Children.Add(cancel); buttons.Children.Add(save); Grid.SetRow(buttons, 9); grid.Children.Add(buttons);
+
+        dialog.Resources.Add(typeof(WpfTextBox), FindResource("BookmarkDialogTextBoxStyle"));
+        dialog.Resources.Add(typeof(WpfComboBox), FindResource("BookmarkDialogComboBoxStyle"));
+        dialog.Resources.Add(typeof(WpfCheckBox), FindResource("BookmarkDialogCheckBoxStyle"));
+
+        var grid = new Grid { Margin = new Thickness(24) };
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        heading.Children.Add(new TextBlock { Text = existing is null ? "Add a connection" : "Edit connection", FontSize = 21, FontWeight = FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = "Connection details and remote desktop options", Foreground = (WpfBrush)FindResource("MutedBrush"), FontSize = 12, Margin = new Thickness(0, 4, 0, 0) });
+        grid.Children.Add(heading);
+
+        var fields = new StackPanel();
+        var scrollViewer = new ScrollViewer { Content = fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 18, 0, 12) };
+        Grid.SetRow(scrollViewer, 1);
+        grid.Children.Add(scrollViewer);
+
+        var name = new WpfTextBox { Text = existing?.Name ?? "" };
+        var host = new WpfTextBox { Text = existing?.Host ?? HostBox.Text };
+        var username = new WpfTextBox { Text = existing?.Username ?? UsernameBox.Text };
+        var port = new WpfTextBox { Text = (existing?.Port ?? 3389).ToString() };
+        var defaultFolder = !string.IsNullOrWhiteSpace(_selectedBookmarkFolder) && _selectedBookmarkFolder != AllFolders ? _selectedBookmarkFolder : "Favorites";
+        var folder = new WpfComboBox { IsEditable = true, Text = existing?.Folder ?? defaultFolder, ItemsSource = _folders };
+        var gateway = new WpfTextBox { Text = existing?.GatewayHost ?? "" };
+        var gatewayUsage = new WpfComboBox();
+        gatewayUsage.Items.Add(new ComboBoxItem { Content = "Use if direct connection fails", Tag = 1 });
+        gatewayUsage.Items.Add(new ComboBoxItem { Content = "Always use gateway", Tag = 2 });
+        gatewayUsage.Items.Add(new ComboBoxItem { Content = "Detect automatically", Tag = 3 });
+        gatewayUsage.SelectedIndex = Math.Clamp((existing?.GatewayUsageMethod ?? 2) - 1, 0, 2);
+        var clipboard = new WpfCheckBox
+        {
+            Content = "Share clipboard with the remote PC",
+            IsChecked = existing?.RedirectClipboard ?? true,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        var keyboardMode = new WpfComboBox();
+        keyboardMode.Items.Add(new ComboBoxItem { Content = "On this computer", Tag = 0 });
+        keyboardMode.Items.Add(new ComboBoxItem { Content = "On the remote computer", Tag = 1 });
+        keyboardMode.Items.Add(new ComboBoxItem { Content = "Only when using full screen", Tag = 2 });
+        keyboardMode.SelectedIndex = Math.Clamp(existing?.KeyboardHookMode ?? 2, 0, 2);
+
+        AddField(fields, "Display name (optional)", name);
+        var hostPortRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        hostPortRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        hostPortRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+        var hostField = CreateBookmarkField("Computer / host", host);
+        var portField = CreateBookmarkField("RDP port", port);
+        portField.Margin = new Thickness(12, 0, 0, 0);
+        Grid.SetColumn(portField, 1);
+        hostPortRow.Children.Add(hostField);
+        hostPortRow.Children.Add(portField);
+        fields.Children.Add(hostPortRow);
+        AddField(fields, "Windows username", username);
+        AddField(fields, "Folder", folder);
+        AddField(fields, "RD Gateway (leave blank to disable)", gateway);
+        AddField(fields, "RD Gateway usage", gatewayUsage);
+        fields.Children.Add(clipboard);
+        AddField(fields, "Windows key and keyboard shortcuts", keyboardMode);
+
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
+        var cancel = new WpfButton { Content = "Cancel", MinWidth = 96, Height = 38, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        var save = new WpfButton { Content = "Save bookmark", MinWidth = 130, Height = 38, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(save);
+        Grid.SetRow(buttons, 2);
+        grid.Children.Add(buttons);
         save.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
         dialog.Content = grid;
+        dialog.Loaded += (_, _) => { name.Focus(); };
         if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(host.Text)) return null;
         if (!int.TryParse(port.Text, out var portNumber) || portNumber is < 1 or > 65535)
         {
             WpfMessageBox.Show(this, "Enter a valid TCP port from 1 to 65535.", "Invalid port", MessageBoxButton.OK, MessageBoxImage.Warning);
             return null;
         }
-        return new RdpBookmark { Id = existing?.Id ?? Guid.NewGuid(), Name = name.Text.Trim(), Host = host.Text.Trim(), Username = username.Text.Trim(), Port = portNumber, Folder = "Favorites" };
+        var folderName = string.IsNullOrWhiteSpace(folder.Text) ? "Favorites" : folder.Text.Trim();
+        var selectedGatewayUsage = (gatewayUsage.SelectedItem as ComboBoxItem)?.Tag is int usageMethod ? usageMethod : 2;
+        var selectedKeyboardMode = (keyboardMode.SelectedItem as ComboBoxItem)?.Tag is int mode ? mode : 2;
+        return new RdpBookmark
+        {
+            Id = existing?.Id ?? Guid.NewGuid(),
+            Name = name.Text.Trim(),
+            Host = host.Text.Trim(),
+            Username = username.Text.Trim(),
+            Port = portNumber,
+            Folder = folderName,
+            GatewayHost = gateway.Text.Trim(),
+            GatewayUsageMethod = selectedGatewayUsage,
+            RedirectClipboard = clipboard.IsChecked == true,
+            KeyboardHookMode = selectedKeyboardMode
+        };
     }
 
-    private static void AddField(Grid grid, int row, string label, System.Windows.Controls.Control control)
+    private void AddField(System.Windows.Controls.Panel fields, string label, System.Windows.Controls.Control control) =>
+        fields.Children.Add(CreateBookmarkField(label, control));
+
+    private StackPanel CreateBookmarkField(string label, System.Windows.Controls.Control control)
     {
-        var caption = new TextBlock { Text = label, Foreground = WpfBrushes.LightGray, FontSize = 12 };
-        Grid.SetRow(caption, row); grid.Children.Add(caption);
-        Grid.SetRow(control, row + 1); grid.Children.Add(control);
+        var field = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        field.Children.Add(new TextBlock
+        {
+            Text = label,
+            Foreground = (WpfBrush)FindResource("MutedBrush"),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(2, 0, 0, 5)
+        });
+        control.Margin = new Thickness(0);
+        field.Children.Add(control);
+        return field;
     }
 
     private void BookmarkSearch_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (BookmarksList is null) return;
-        var query = BookmarkSearch.Text.Trim();
-        BookmarksList.ItemsSource = string.IsNullOrEmpty(query)
-            ? _bookmarks
-            : _bookmarks.Where(b => b.Label.Contains(query, StringComparison.OrdinalIgnoreCase) || b.Host.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+        RefreshFolderTree();
+        UpdateBookmarkView();
     }
 
-    private void BookmarksList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private RdpBookmark? GetBookmarkFromSender(object sender) =>
+        sender is FrameworkElement { Tag: RdpBookmark bookmark } ? bookmark : BookmarkTiles.SelectedItem as RdpBookmark;
+
+    private void BookmarkContextMenu_Click(object sender, RoutedEventArgs e)
     {
-        if (BookmarksList.SelectedItem is not RdpBookmark bookmark) return;
+        if (GetBookmarkFromSender(sender) is { } bookmark)
+            _ = ConnectBookmarkAsync(bookmark);
+    }
+
+    private void BookmarkTiles_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _bookmarkDragStart = e.GetPosition(BookmarkTiles);
+        _draggedBookmark = FindBookmarkFromSource(e.OriginalSource as DependencyObject);
+    }
+
+    private void BookmarkTiles_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _draggedBookmark is null) return;
+        var current = e.GetPosition(BookmarkTiles);
+        if (Math.Abs(current.X - _bookmarkDragStart.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(current.Y - _bookmarkDragStart.Y) < SystemParameters.MinimumVerticalDragDistance)
+            return;
+
+        var bookmark = _draggedBookmark;
+        _draggedBookmark = null;
+        try
+        {
+            System.Windows.DragDrop.DoDragDrop(BookmarkTiles, bookmark, System.Windows.DragDropEffects.Move | System.Windows.DragDropEffects.Copy);
+        }
+        finally
+        {
+            _draggedBookmark = null;
+        }
+    }
+
+    private void BookmarkTiles_DragOver(object sender, System.Windows.DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(typeof(RdpBookmark)))
+        {
+            e.Effects = System.Windows.DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+        e.Effects = Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.Move;
+        e.Handled = true;
+    }
+
+    private async void BookmarkTiles_Drop(object sender, System.Windows.DragEventArgs e)
+    {
+        if (e.Data.GetData(typeof(RdpBookmark)) is not RdpBookmark source) return;
+        var targetFolder = _selectedBookmarkFolder == AllFolders ? source.Folder : _selectedBookmarkFolder;
+        await PlaceBookmarkAsync(source, targetFolder, e.KeyStates.HasFlag(DragDropKeyStates.ControlKey));
+        e.Handled = true;
+    }
+
+    private void BookmarkTile_DragOver(object sender, System.Windows.DragEventArgs e) => BookmarkTiles_DragOver(sender, e);
+
+    private async void BookmarkTile_Drop(object sender, System.Windows.DragEventArgs e)
+    {
+        if (e.Data.GetData(typeof(RdpBookmark)) is not RdpBookmark source
+            || sender is not FrameworkElement tile
+            || tile.DataContext is not RdpBookmark target)
+            return;
+        await PlaceBookmarkAsync(source, target.Folder, e.KeyStates.HasFlag(DragDropKeyStates.ControlKey));
+        e.Handled = true;
+    }
+
+    private void BookmarkFolders_PreviewDragOver(object sender, System.Windows.DragEventArgs e)
+    {
+        var folder = GetFolderFromSource(e.OriginalSource as DependencyObject);
+        if (!e.Data.GetDataPresent(typeof(RdpBookmark)) || folder is null || folder == AllFolders)
+        {
+            e.Effects = System.Windows.DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+        e.Effects = Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.Move;
+        e.Handled = true;
+    }
+
+    private async void BookmarkFolders_Drop(object sender, System.Windows.DragEventArgs e)
+    {
+        if (e.Data.GetData(typeof(RdpBookmark)) is not RdpBookmark source)
+            return;
+        var folder = GetFolderFromSource(e.OriginalSource as DependencyObject);
+        if (folder is null || folder == AllFolders)
+            return;
+        await PlaceBookmarkAsync(source, folder, e.KeyStates.HasFlag(DragDropKeyStates.ControlKey));
+        e.Handled = true;
+    }
+
+    private async Task PlaceBookmarkAsync(RdpBookmark source, string targetFolder, bool copy)
+    {
+        if (!copy && string.Equals(source.Folder, targetFolder, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var item = copy ? CloneBookmark(source) : source;
+        item.Folder = targetFolder;
+        item.Order = _bookmarks
+            .Where(bookmark => !ReferenceEquals(bookmark, source) && string.Equals(bookmark.Folder, targetFolder, StringComparison.OrdinalIgnoreCase))
+            .Select(bookmark => bookmark.Order)
+            .DefaultIfEmpty(-1)
+            .Max() + 1;
+        if (copy)
+            _bookmarks.Add(item);
+
+        EnsureFolderExists(targetFolder);
+        _selectedBookmarkFolder = targetFolder;
+        RefreshFolderTree();
+        UpdateBookmarkView();
+        BookmarkTiles.SelectedItem = item;
+        if (!await SaveBookmarksAsync() || !await SaveFoldersAsync()) return;
+        StatusText.Text = copy ? $"Copied bookmark · {item.Label}" : $"Moved bookmark · {item.Label}";
+    }
+
+    private static RdpBookmark CloneBookmark(RdpBookmark source) => new()
+    {
+        Name = source.Name,
+        Host = source.Host,
+        Port = source.Port,
+        Username = source.Username,
+        Folder = source.Folder,
+        Order = source.Order,
+        GatewayHost = source.GatewayHost,
+        GatewayUsageMethod = source.GatewayUsageMethod,
+        RedirectClipboard = source.RedirectClipboard,
+        KeyboardHookMode = source.KeyboardHookMode
+    };
+
+    private static RdpBookmark? FindBookmarkFromSource(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is FrameworkElement { DataContext: RdpBookmark bookmark })
+                return bookmark;
+            source = source is Visual ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
+        }
+        return null;
+    }
+
+    private static string? GetFolderFromSource(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is TreeViewItem { Tag: string folder })
+                return folder;
+            source = source is Visual ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
+        }
+        return null;
+    }
+
+    private void BookmarkFolders_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        if (BookmarkFolders.SelectedItem is TreeViewItem { Tag: string folder })
+        {
+            _selectedBookmarkFolder = folder;
+            UpdateBookmarkView();
+        }
+    }
+
+    private void UpdateBookmarkView() => _bookmarkView?.Refresh();
+
+    private bool BookmarkMatchesFilter(object item)
+    {
+        if (item is not RdpBookmark bookmark) return false;
+        var selectedFolder = _selectedBookmarkFolder;
+        if (!string.IsNullOrEmpty(selectedFolder) && selectedFolder != AllFolders && !string.Equals(bookmark.Folder, selectedFolder, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var query = BookmarkSearch?.Text.Trim() ?? "";
+        return MatchesBookmarkQuery(bookmark, query);
+    }
+
+    private static bool MatchesBookmarkQuery(RdpBookmark bookmark, string query) =>
+        query.Length == 0
+        || bookmark.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || bookmark.Host.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || bookmark.Username.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || bookmark.Folder.Contains(query, StringComparison.OrdinalIgnoreCase);
+
+    private void EnsureFolderExists(string? folder)
+    {
+        var name = string.IsNullOrWhiteSpace(folder) ? "Favorites" : folder.Trim();
+        if (!_folders.Any(existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase)))
+            _folders.Add(name);
+    }
+
+    private void RefreshFolderTree()
+    {
+        BookmarkFolders.Items.Clear();
+        var query = BookmarkSearch?.Text.Trim() ?? "";
+        var matchingBookmarks = _bookmarks.Where(bookmark => MatchesBookmarkQuery(bookmark, query)).ToList();
+        var allFoldersItem = CreateFolderTreeItem(AllFolders, $"All folders", matchingBookmarks.Count);
+        BookmarkFolders.Items.Add(allFoldersItem);
+        foreach (var folder in _folders.OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
+        {
+            var count = matchingBookmarks.Count(bookmark => string.Equals(bookmark.Folder, folder, StringComparison.OrdinalIgnoreCase));
+            if (query.Length > 0 && count == 0)
+                continue;
+            BookmarkFolders.Items.Add(CreateFolderTreeItem(folder, folder, count));
+        }
+
+        var selectedItem = BookmarkFolders.Items
+            .OfType<TreeViewItem>()
+            .FirstOrDefault(item => string.Equals(item.Tag as string, _selectedBookmarkFolder, StringComparison.OrdinalIgnoreCase));
+        if (selectedItem is null)
+        {
+            _selectedBookmarkFolder = AllFolders;
+            selectedItem = allFoldersItem;
+        }
+        selectedItem.IsSelected = true;
+    }
+
+    private static TreeViewItem CreateFolderTreeItem(string tag, string label, int count)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var icon = new TextBlock
+        {
+            Text = tag == AllFolders ? "▦" : "▰",
+            Foreground = new SolidColorBrush(tag == AllFolders ? WpfColor.FromRgb(143, 177, 255) : WpfColor.FromRgb(255, 202, 112)),
+            FontSize = 17,
+            Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var name = new TextBlock
+        {
+            Text = label,
+            Foreground = new SolidColorBrush(WpfColor.FromRgb(236, 240, 248)),
+            FontSize = 14,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var countBadge = new Border
+        {
+            Background = new SolidColorBrush(WpfColor.FromRgb(54, 64, 83)),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(8, 2, 8, 2),
+            Margin = new Thickness(10, 0, 2, 0),
+            Child = new TextBlock { Text = count.ToString(), Foreground = new SolidColorBrush(WpfColor.FromRgb(215, 222, 235)), FontSize = 12, FontWeight = FontWeights.SemiBold }
+        };
+        Grid.SetColumn(name, 1);
+        Grid.SetColumn(countBadge, 2);
+        grid.Children.Add(icon);
+        grid.Children.Add(name);
+        grid.Children.Add(countBadge);
+        return new TreeViewItem
+        {
+            Header = new Border { Padding = new Thickness(5, 3, 5, 3), Background = WpfBrushes.Transparent, Child = grid },
+            Tag = tag,
+            AllowDrop = tag != AllFolders
+        };
+    }
+
+    private async void AddFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = PromptForFolderName();
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        EnsureFolderExists(folder);
+        _selectedBookmarkFolder = _folders.First(existing => string.Equals(existing, folder, StringComparison.OrdinalIgnoreCase));
+        RefreshFolderTree();
+        UpdateBookmarkView();
+        if (!await SaveFoldersAsync()) return;
+        StatusText.Text = $"Created folder · {folder}";
+    }
+
+    private string? PromptForFolderName()
+    {
+        var dialog = new Window
+        {
+            Title = "Create folder",
+            Owner = this,
+            Width = 400,
+            Height = 220,
+            MinWidth = 400,
+            MinHeight = 220,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Background = (WpfBrush)FindResource("PanelBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
+        };
+        var layout = new Grid { Margin = new Thickness(22) };
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.Children.Add(new TextBlock { Text = "Folder name", FontSize = 14, FontWeight = FontWeights.SemiBold });
+        var name = new WpfTextBox { MinWidth = 300, Margin = new Thickness(0, 9, 0, 0), Padding = new Thickness(8, 6, 8, 6) };
+        Grid.SetRow(name, 1);
+        layout.Children.Add(name);
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
+        buttons.Children.Add(new WpfButton { Content = "Cancel", MinWidth = 88, Margin = new Thickness(0, 0, 8, 0), IsCancel = true });
+        var create = new WpfButton { Content = "Create folder", MinWidth = 100, IsDefault = true, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush") };
+        create.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
+        buttons.Children.Add(create);
+        Grid.SetRow(buttons, 3);
+        layout.Children.Add(buttons);
+        dialog.Content = layout;
+        dialog.Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
+        if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(name.Text)) return null;
+        return name.Text.Trim();
+    }
+
+    private async void ImportBookmarks_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = "Supported imports (*.json;*.rdp)|*.json;*.rdp|EasyConnect bookmarks (*.json)|*.json|Microsoft Remote Desktop files (*.rdp)|*.rdp",
+            Multiselect = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            var currentFolder = _selectedBookmarkFolder;
+            if (string.IsNullOrWhiteSpace(currentFolder) || currentFolder == AllFolders)
+                currentFolder = "Favorites";
+
+            var imports = new List<(RdpBookmark Bookmark, bool UseCurrentFolder)>();
+            foreach (var filePath in dialog.FileNames)
+            {
+                if (string.Equals(Path.GetExtension(filePath), ".rdp", StringComparison.OrdinalIgnoreCase))
+                {
+                    imports.Add((await _bookmarkStore.ImportRdpFileAsync(filePath, currentFolder), true));
+                }
+                else
+                {
+                    foreach (var bookmark in await _bookmarkStore.ImportAsync(filePath))
+                        imports.Add((bookmark, false));
+                }
+            }
+
+            var added = 0;
+            var skipped = 0;
+            foreach (var (bookmark, useCurrentFolder) in imports)
+            {
+                if (bookmark is null || string.IsNullOrWhiteSpace(bookmark.Host) || bookmark.Port is < 1 or > 65535)
+                    throw new InvalidDataException("The selected file contains a bookmark with an invalid host or port.");
+                if (useCurrentFolder)
+                    bookmark.Folder = currentFolder;
+                if (_bookmarks.Any(existing => IsSameConnectionProfile(existing, bookmark)))
+                {
+                    skipped++;
+                    continue;
+                }
+                if (bookmark.Id == Guid.Empty || _bookmarks.Any(existing => existing.Id == bookmark.Id))
+                    bookmark.Id = Guid.NewGuid();
+                bookmark.Folder = string.IsNullOrWhiteSpace(bookmark.Folder) ? "Favorites" : bookmark.Folder.Trim();
+                bookmark.Name ??= "";
+                bookmark.Username ??= "";
+                bookmark.GatewayHost ??= "";
+                bookmark.GatewayUsageMethod = Math.Clamp(bookmark.GatewayUsageMethod, 0, 3);
+                bookmark.KeyboardHookMode = Math.Clamp(bookmark.KeyboardHookMode, 0, 2);
+                EnsureFolderExists(bookmark.Folder);
+                bookmark.Order = Math.Max(bookmark.Order, _bookmarks.Where(existing => string.Equals(existing.Folder, bookmark.Folder, StringComparison.OrdinalIgnoreCase)).Select(existing => existing.Order).DefaultIfEmpty(-1).Max() + 1);
+                _bookmarks.Add(bookmark);
+                added++;
+            }
+            RefreshFolderTree();
+            UpdateBookmarkView();
+            if (!await SaveBookmarksAsync() || !await SaveFoldersAsync()) return;
+            StatusText.Text = $"Imported {added} bookmark{(added == 1 ? "" : "s")}; skipped {skipped} duplicates.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not import bookmarks: {ex.Message}";
+            WpfMessageBox.Show(this, ex.Message, "Import failed", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private async void ExportBookmarks_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "EasyConnect bookmarks (*.json)|*.json", FileName = "EasyConnect-bookmarks.json", AddExtension = true, DefaultExt = ".json" };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            await _bookmarkStore.ExportAsync(dialog.FileName, _bookmarks);
+            StatusText.Text = $"Exported {_bookmarks.Count} bookmarks · {dialog.FileName}";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not export bookmarks: {ex.Message}";
+            WpfMessageBox.Show(this, ex.Message, "Export failed", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private async Task<bool> SaveFoldersAsync()
+    {
+        try
+        {
+            await _folderStore.SaveAsync(_folders);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not save folders: {ex.Message}";
+            return false;
+        }
+    }
+
+    private void BookmarkTiles_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (BookmarkTiles.SelectedItem is not RdpBookmark bookmark) return;
         HostBox.Text = bookmark.Host;
         UsernameBox.Text = bookmark.Username;
-        HostBox.Focus();
-        HostBox.SelectAll();
     }
 
-    private void BookmarksList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    private void BookmarkTile_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (BookmarksList.SelectedItem is not RdpBookmark bookmark) return;
+        if (sender is not FrameworkElement { DataContext: RdpBookmark bookmark }) return;
+        BookmarkTiles.SelectedItem = bookmark;
+        if (e.ClickCount != 2) return;
+        e.Handled = true;
         _ = ConnectBookmarkAsync(bookmark);
+    }
+
+    private void BookmarkTile_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: RdpBookmark bookmark })
+            BookmarkTiles.SelectedItem = bookmark;
     }
 
     private async Task ConnectBookmarkAsync(RdpBookmark bookmark)
     {
         SessionsTabs.SelectedItem = ConnectionsTab;
+        _selectedBookmarkFolder = bookmark.Folder;
+        RefreshFolderTree();
+        UpdateBookmarkView();
+        BookmarkTiles.SelectedItem = bookmark;
         HostBox.Text = bookmark.Host;
         UsernameBox.Text = bookmark.Username;
         await ConnectCurrentAsync();
     }
 
-    private async Task SaveBookmarksAsync()
+    private async Task<bool> SaveBookmarksAsync()
     {
-        try { await _bookmarkStore.SaveAsync(_bookmarks); }
-        catch (Exception ex) { StatusText.Text = $"Could not save bookmarks: {ex.Message}"; }
+        try
+        {
+            await _bookmarkStore.SaveAsync(_bookmarks);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not save bookmarks: {ex.Message}";
+            return false;
+        }
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (_isClosing) return;
+
+        e.Cancel = true;
+        _isClosing = true;
+        if (_fullScreenSession is not null)
+            ExitFullScreen();
         await SaveBookmarksAsync();
+        await SaveFoldersAsync();
+        try
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            if (NativeWindowMethods.TryGetWindowBounds(handle, out var bounds))
+            {
+                var screen = Forms.Screen.FromHandle(handle);
+                await _windowPlacementStore.SaveAsync(new WindowPlacementSettings
+                {
+                    Left = bounds.Left,
+                    Top = bounds.Top,
+                    Width = bounds.Width,
+                    Height = bounds.Height,
+                    IsMaximized = WindowState == WindowState.Maximized || bounds.IsMaximized || (WindowState == WindowState.Minimized && _lastNonMinimizedState == WindowState.Maximized),
+                    MonitorDeviceName = screen.DeviceName
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not save window placement: {ex.Message}";
+        }
         foreach (var tab in _sessions.ToArray()) CloseSessionContent(tab);
+        Close();
     }
 }
