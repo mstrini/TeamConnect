@@ -271,6 +271,22 @@ public partial class MainWindow : Window
         rdpHost.ResizeRemoteDesktop();
     }
 
+    private void Window_SourceInitialized(object? sender, EventArgs e)
+    {
+        HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WindowProc);
+    }
+
+    private IntPtr WindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == 0x0024 && NativeWindowMethods.SetMaximizedBounds(hwnd, lParam))
+        {
+            handled = true;
+            return IntPtr.Zero;
+        }
+
+        return IntPtr.Zero;
+    }
+
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
