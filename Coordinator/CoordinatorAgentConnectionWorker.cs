@@ -166,7 +166,9 @@ public sealed class CoordinatorAgentConnectionWorker(
         var normalizedFingerprint = NormalizeFingerprint(thumbprint);
         var certificate = store.Certificates.Cast<X509Certificate2>()
             .FirstOrDefault(candidate => string.Equals(candidate.GetCertHashString(HashAlgorithmName.SHA256), normalizedFingerprint, StringComparison.OrdinalIgnoreCase));
-        if (certificate is null || !certificate.HasPrivateKey || DateTime.UtcNow < certificate.NotBefore || DateTime.UtcNow > certificate.NotAfter)
+        if (certificate is null || !certificate.HasPrivateKey
+            || DateTime.UtcNow < certificate.NotBefore.ToUniversalTime()
+            || DateTime.UtcNow > certificate.NotAfter.ToUniversalTime())
             throw new InvalidOperationException($"A valid coordinator client certificate with SHA-256 fingerprint '{normalizedFingerprint}' and private key was not found in Local Computer\\Personal.");
 
         var hasClientAuthenticationUsage = certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>()

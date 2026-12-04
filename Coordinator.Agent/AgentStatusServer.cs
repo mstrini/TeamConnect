@@ -149,7 +149,9 @@ public sealed class AgentStatusServer(
             .Cast<X509Certificate2>()
             .FirstOrDefault(candidate => string.Equals(candidate.GetCertHashString(HashAlgorithmName.SHA256), normalizedFingerprint, StringComparison.OrdinalIgnoreCase));
 
-        if (certificate is null || !certificate.HasPrivateKey || DateTime.UtcNow < certificate.NotBefore || DateTime.UtcNow > certificate.NotAfter)
+        if (certificate is null || !certificate.HasPrivateKey
+            || DateTime.UtcNow < certificate.NotBefore.ToUniversalTime()
+            || DateTime.UtcNow > certificate.NotAfter.ToUniversalTime())
             throw new InvalidOperationException($"A valid certificate with a private key and SHA-256 fingerprint '{normalizedFingerprint}' was not found in Local Computer\\Personal for {usage} use.");
         EnsureEnhancedKeyUsage(certificate, usage);
         return certificate;
