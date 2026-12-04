@@ -11,6 +11,9 @@
     <RootNamespace>TeamConnect.Client</RootNamespace>
     <ApplicationIcon>Assets\TeamConnect.ico</ApplicationIcon>
     <COMReferenceWrapperTool>aximp</COMReferenceWrapperTool>
+    <StartupObject>TeamConnect.Client.Program</StartupObject>
+    <!-- Overridden by CI from the git tag (v1.2.3 -> 1.2.3) -->
+    <Version>0.0.0-dev</Version>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\TeamConnect.ico" />
@@ -25,5 +28,6 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Dragablz" Version="0.0.3.234" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 </Project>

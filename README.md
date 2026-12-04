@@ -6,12 +6,21 @@ TeamConnect consists of a Windows WPF client, an IIS-hosted Coordinator API, and
 
 Download the matching packages from the [latest GitHub release](https://github.com/mstrini/TeamConnect/releases):
 
-- **TeamConnect-win-x64.zip** — WPF client.
+- **TeamConnect.Client-win-Setup.exe** — recommended client installer (see below).
+- **TeamConnect-win-x64.zip** — WPF client as a plain folder (no installer, no automatic updates).
 - **TeamConnect-Coordinator-win-x64.zip** — IIS API and `coordinator.example.json`.
 - **TeamConnect-Agent-win-x64.zip** — Windows service, agent configuration template, and service installer.
 - **TeamConnect-Install-Guide.zip** — this guide and the preview certificate provisioning script.
 
-The repository is private. Users need repository access to download these assets. The preview tag is a pre-release and is intended for evaluation, not production.
+Pre-release tags (`-preview`, `-alpha`, `-beta`, `-rc`) are intended for evaluation, not production.
+
+### Client installation and updates
+
+`TeamConnect.Client-win-Setup.exe` installs the client for the current user into `%LocalAppData%\TeamConnect.Client` without administrator rights and creates Start menu and desktop shortcuts. It can be removed via **Settings → Apps**; user data (bookmarks, settings in `%LocalAppData%\TeamConnect`) is kept.
+
+The installed client checks the GitHub releases of this repository at startup and every four hours. When a newer version is available, an **Update** button appears in the title bar; clicking it downloads the update, saves bookmarks and restarts TeamConnect. Stable installations only receive stable releases; installations of a pre-release also receive newer pre-releases. The update check requires the repository to be public and `github.com` to be reachable from the client.
+
+Releases are created by pushing a tag such as `v0.1.0`; the workflow builds the installer and update packages (`releases.win.json`, `*.nupkg`) and attaches them to the release. Do not delete these assets from releases, or installed clients cannot update.
 
 ## Network layout
 

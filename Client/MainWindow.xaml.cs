@@ -54,6 +54,9 @@ public partial class MainWindow : Window, IInterTabClient
     private readonly CoordinatorSettingsStore _coordinatorSettingsStore = new();
     private readonly CoordinatorClient _coordinatorClient = new();
     private readonly DispatcherTimer _coordinatorRefreshTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    private readonly AppUpdateService _updateService = new();
+    private readonly DispatcherTimer _updateCheckTimer = new() { Interval = TimeSpan.FromHours(4) };
+    private bool _isUpdating;
     private string _coordinatorBaseUrl = "";
     private bool _isRefreshingCoordinator;
     private readonly Dictionary<SessionTab, DispatcherTimer> _connectionWatchers = [];
@@ -148,11 +151,77 @@ public partial class MainWindow : Window, IInterTabClient
         RefreshFolderTree();
         UpdateBookmarkView();
         UpdateSummary();
+        AppIconBorder.ToolTip = $"TeamConnect {_updateService.CurrentVersion}";
+        if (_updateService.IsInstalled)
+        {
+            _updateCheckTimer.Tick += async (_, _) => await CheckForUpdateAsync();
+            _updateCheckTimer.Start();
+            _ = CheckForUpdateAsync();
+        }
         if (_coordinatorBaseUrl.Length > 0)
         {
             await RefreshCoordinatorCatalogAsync();
             _coordinatorRefreshTimer.Start();
         }
+    }
+
+    private async Task CheckForUpdateAsync()
+    {
+        if (_isUpdating) return;
+        try
+        {
+            var version = await _updateService.CheckForUpdateAsync();
+            if (version is null)
+            {
+                UpdateButton.Visibility = Visibility.Collapsed;
+                return;
+            }
+            UpdateButton.Content = $"⬆ Update {version}";
+            UpdateButton.ToolTip = $"TeamConnect {version} is available (installed: {_updateService.CurrentVersion}). Click to install and restart.";
+            UpdateButton.Visibility = Visibility.Visible;
+        }
+        catch
+        {
+            // No network / GitHub unreachable: silently retry at the next interval.
+        }
+    }
+
+    private async void UpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdating || _updateService.AvailableVersion is not { } version) return;
+
+        var connectedSessions = OpenWindows.Sum(window => window._sessions.Count);
+        var question = connectedSessions > 0
+            ? $"Install TeamConnect {version} now?\n\nTeamConnect will restart and {connectedSessions} open session(s) will be disconnected."
+            : $"Install TeamConnect {version} now?\n\nTeamConnect will restart.";
+        if (WpfMessageBox.Show(this, question, "Update TeamConnect", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        _isUpdating = true;
+        _updateCheckTimer.Stop();
+        UpdateButton.IsEnabled = false;
+        try
+        {
+            await _updateService.DownloadUpdateAsync(percent =>
+                Dispatcher.BeginInvoke(() => UpdateButton.Content = $"Downloading… {percent}%"));
+            UpdateButton.Content = "Restarting…";
+            _updateService.ApplyOnExitAndRestart();
+        }
+        catch (Exception ex)
+        {
+            _isUpdating = false;
+            UpdateButton.IsEnabled = true;
+            UpdateButton.Content = $"⬆ Update {version}";
+            _updateCheckTimer.Start();
+            WpfMessageBox.Show(this, $"The update could not be installed:\n{ex.Message}", "Update failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        // The updater waits for this process to exit. Close normally so bookmarks and window placement are saved.
+        foreach (var window in OpenWindows.Where(window => window._isDetachedWindow).ToArray())
+            window.Close();
+        Closed += (_, _) => System.Windows.Application.Current.Shutdown();
+        Close();
     }
 
     private SessionTab AddSession(string title, int port)
@@ -2100,6 +2169,7 @@ public partial class MainWindow : Window, IInterTabClient
     private void CleanupWindowResources()
     {
         _coordinatorRefreshTimer.Stop();
+        _updateCheckTimer.Stop();
         _coordinatorClient.Dispose();
         foreach (var tab in _sessions.ToArray())
             CloseSessionContent(tab);

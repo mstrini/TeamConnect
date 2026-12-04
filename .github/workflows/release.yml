@@ -25,11 +25,41 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Determine version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            $version = "0.0.0-ci.$env:GITHUB_RUN_NUMBER"
+          }
+          $isPrerelease = if ($version -match '-') { 'true' } else { 'false' }
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+          "APP_PRERELEASE=$isPrerelease" >> $env:GITHUB_ENV
+
       - name: Build solution
-        run: dotnet build TeamConnect.slnx --configuration Release
+        run: dotnet build TeamConnect.slnx --configuration Release -p:Version=${{ env.APP_VERSION }}
 
       - name: Publish client
-        run: dotnet publish Client/TeamConnect.Client.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/TeamConnect
+        run: dotnet publish Client/TeamConnect.Client.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:Version=${{ env.APP_VERSION }} -o artifacts/TeamConnect
+
+      - name: Build client installer (Velopack)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          DOTNET_ROLL_FORWARD: Major
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dotnet tool install -g vpk --version 1.2.161
+          $repoUrl = "https://github.com/${{ github.repository }}"
+          $preArgs = if ($env:APP_PRERELEASE -eq 'true') { @('--pre') } else { @() }
+          # The previous release enables delta updates; failure is expected for the first Velopack release.
+          vpk download github --repoUrl $repoUrl --token $env:GH_TOKEN -o artifacts/ClientReleases @preArgs
+          $global:LASTEXITCODE = 0
+          vpk pack --packId TeamConnect.Client --packVersion $env:APP_VERSION --packDir artifacts/TeamConnect `
+            --mainExe TeamConnect.exe --packTitle TeamConnect --packAuthors TeamConnect `
+            --icon Client/Assets/TeamConnect.ico --outputDir artifacts/ClientReleases
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish coordinator API
         run: dotnet publish Coordinator/TeamConnect.Coordinator.Api.csproj --configuration Release --runtime win-x64 --self-contained true -o artifacts/Coordinator
@@ -105,3 +135,15 @@ jobs:
               exit $LASTEXITCODE
             }
           }
+
+      - name: Upload client installer and update feed
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          DOTNET_ROLL_FORWARD: Major
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $preArgs = if ($env:APP_PRERELEASE -eq 'true') { @('--pre') } else { @() }
+          vpk upload github --repoUrl "https://github.com/${{ github.repository }}" --token $env:GH_TOKEN `
+            -o artifacts/ClientReleases --tag $env:GITHUB_REF_NAME --merge --publish @preArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
