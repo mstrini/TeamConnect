@@ -1,5 +1,0 @@
-<Solution>
-  <Project Path="Coordinator/EasyConnect.Coordinator.Api.csproj" />
-  <Project Path="Coordinator.Agent/EasyConnect.Coordinator.Agent.csproj" />
-  <Project Path="EasyConnect.Poc.csproj" />
-</Solution>

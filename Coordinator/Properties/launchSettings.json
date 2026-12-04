@@ -1,6 +1,6 @@
 {
   "profiles": {
-    "EasyConnect.Coordinator.Api": {
+    "TeamConnect.Coordinator.Api": {
       "commandName": "Project",
       "launchBrowser": true,
       "environmentVariables": {

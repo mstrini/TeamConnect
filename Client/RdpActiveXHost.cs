@@ -1,7 +1,7 @@
 using AxMSTSCLib;
 using Forms = System.Windows.Forms;
 
-namespace EasyConnect.Poc;
+namespace TeamConnect.Client;
 
 /// <summary>Hosts the Windows RDP Client 9 ActiveX control with its generated, versioned COM interop.</summary>
 internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting

@@ -1,4 +1,4 @@
-namespace EasyConnect.Poc.Models;
+namespace TeamConnect.Client.Models;
 
 public sealed class SessionTab
 {

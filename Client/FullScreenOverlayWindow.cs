@@ -10,7 +10,7 @@ using WpfColor = System.Windows.Media.Color;
 using WpfCursors = System.Windows.Input.Cursors;
 using WpfOrientation = System.Windows.Controls.Orientation;
 
-namespace EasyConnect.Poc;
+namespace TeamConnect.Client;
 
 internal sealed class FullScreenOverlayWindow : Window
 {

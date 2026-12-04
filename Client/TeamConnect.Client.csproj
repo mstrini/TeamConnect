@@ -7,17 +7,13 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>EasyConnect.Poc</AssemblyName>
-    <RootNamespace>EasyConnect.Poc</RootNamespace>
-    <ApplicationIcon>Assets\EasyConnect.ico</ApplicationIcon>
+    <AssemblyName>TeamConnect</AssemblyName>
+    <RootNamespace>TeamConnect.Client</RootNamespace>
+    <ApplicationIcon>Assets\TeamConnect.ico</ApplicationIcon>
     <COMReferenceWrapperTool>aximp</COMReferenceWrapperTool>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="Coordinator\**\*.cs" />
-    <Compile Remove="Coordinator.Agent\**\*.cs" />
-  </ItemGroup>
-  <ItemGroup>
-    <Resource Include="Assets\EasyConnect.ico" />
+    <Resource Include="Assets\TeamConnect.ico" />
     <Reference Include="MSTSCLib">
       <HintPath>Interop\MSTSCLib.dll</HintPath>
       <Private>true</Private>

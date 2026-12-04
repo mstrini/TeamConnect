@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 
-namespace EasyConnect.Poc.Services;
+namespace TeamConnect.Client.Services;
 
 internal static class WindowsCredentialStore
 {

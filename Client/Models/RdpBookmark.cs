@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace EasyConnect.Poc.Models;
+namespace TeamConnect.Client.Models;
 
 public sealed class RdpBookmark
 {

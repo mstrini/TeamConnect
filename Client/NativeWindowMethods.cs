@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace EasyConnect.Poc;
+namespace TeamConnect.Client;
 
 internal static class NativeWindowMethods
 {

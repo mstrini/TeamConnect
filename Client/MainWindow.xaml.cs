@@ -12,8 +12,8 @@ using System.Windows.Threading;
 using System.Windows.Media;
 using System.Windows.Data;
 using System.Windows.Forms.Integration;
-using EasyConnect.Poc.Models;
-using EasyConnect.Poc.Services;
+using TeamConnect.Client.Models;
+using TeamConnect.Client.Services;
 using Forms = System.Windows.Forms;
 using WpfBrushes = System.Windows.Media.Brushes;
 using WpfColor = System.Windows.Media.Color;
@@ -25,7 +25,7 @@ using WpfTextBox = System.Windows.Controls.TextBox;
 using WpfComboBox = System.Windows.Controls.ComboBox;
 using WpfCheckBox = System.Windows.Controls.CheckBox;
 
-namespace EasyConnect.Poc;
+namespace TeamConnect.Client;
 
 public partial class MainWindow : Window
 {
@@ -1567,7 +1567,7 @@ public partial class MainWindow : Window
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Filter = "Supported imports (*.json;*.rdp)|*.json;*.rdp|EasyConnect bookmarks (*.json)|*.json|Microsoft Remote Desktop files (*.rdp)|*.rdp",
+            Filter = "Supported imports (*.json;*.rdp)|*.json;*.rdp|TeamConnect bookmarks (*.json)|*.json|Microsoft Remote Desktop files (*.rdp)|*.rdp",
             Multiselect = true
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -1631,7 +1631,7 @@ public partial class MainWindow : Window
 
     private async void ExportBookmarks_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "EasyConnect bookmarks (*.json)|*.json", FileName = "EasyConnect-bookmarks.json", AddExtension = true, DefaultExt = ".json" };
+        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "TeamConnect bookmarks (*.json)|*.json", FileName = "TeamConnect-bookmarks.json", AddExtension = true, DefaultExt = ".json" };
         if (dialog.ShowDialog(this) != true) return;
         try
         {

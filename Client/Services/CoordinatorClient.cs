@@ -3,7 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 
-namespace EasyConnect.Poc.Services;
+namespace TeamConnect.Client.Services;
 
 public sealed class CoordinatorClient : IDisposable
 {

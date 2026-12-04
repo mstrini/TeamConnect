@@ -1,14 +1,12 @@
 using System.IO;
 using System.Text.Json;
-using EasyConnect.Poc.Models;
+using TeamConnect.Client.Models;
 
-namespace EasyConnect.Poc.Services;
+namespace TeamConnect.Client.Services;
 
 public sealed class BookmarkStore
 {
-    private readonly string _filePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "EasyConnect.Poc", "Bookmarks.json");
+    private readonly string _filePath = AppDataPaths.GetFilePath("Bookmarks.json");
 
     public async Task<List<RdpBookmark>> LoadAsync()
     {

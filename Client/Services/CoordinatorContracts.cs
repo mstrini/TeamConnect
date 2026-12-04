@@ -1,4 +1,4 @@
-namespace EasyConnect.Poc.Services;
+namespace TeamConnect.Client.Services;
 
 public sealed class CoordinatorCatalog
 {

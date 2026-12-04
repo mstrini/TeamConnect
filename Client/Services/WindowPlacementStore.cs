@@ -1,13 +1,11 @@
 using System.IO;
 using System.Text.Json;
 
-namespace EasyConnect.Poc.Services;
+namespace TeamConnect.Client.Services;
 
 public sealed class WindowPlacementStore
 {
-    private readonly string _filePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "EasyConnect.Poc", "WindowPlacement.json");
+    private readonly string _filePath = AppDataPaths.GetFilePath("WindowPlacement.json");
 
     public async Task<WindowPlacementSettings?> LoadAsync()
     {
