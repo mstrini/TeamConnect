@@ -7,7 +7,7 @@ TeamConnect consists of a Windows WPF client, an IIS-hosted Coordinator API, and
 Download the matching packages from the [latest GitHub release](https://github.com/mstrini/TeamConnect/releases):
 
 - **TeamConnect.Client-win-Setup.exe** — recommended client installer (see below).
-- **TeamConnect-win-x64.zip** — WPF client as a plain folder (no installer, no automatic updates).
+- **TeamConnect.Client-win-Portable.zip** — client without installation: extract anywhere and run `TeamConnect.exe`; also updates itself.
 - **TeamConnect-Coordinator-win-x64.zip** — IIS API and `coordinator.example.json`.
 - **TeamConnect-Agent-win-x64.zip** — Windows service, agent configuration template, and service installer.
 - **TeamConnect-Install-Guide.zip** — this guide and the preview certificate provisioning script.
@@ -144,7 +144,7 @@ Check the Coordinator application log for a mutually authenticated connection an
 
 ## 6. Install the WPF client
 
-Extract `TeamConnect-win-x64.zip` to a trusted location and run `TeamConnect.exe`. The client package is self-contained for Windows x64; Windows Remote Desktop ActiveX components must still be available on the client OS. Configure the Coordinator HTTPS URL in the client. The signed-in Windows account must belong to a group allowed by the corresponding folder's `AllowedGroupSids`.
+Install the client with `TeamConnect.Client-win-Setup.exe` (or extract `TeamConnect.Client-win-Portable.zip` to a trusted location and run `TeamConnect.exe`). The client package is self-contained for Windows x64; Windows Remote Desktop ActiveX components must still be available on the client OS. Configure the Coordinator HTTPS URL in the client. The signed-in Windows account must belong to a group allowed by the corresponding folder's `AllowedGroupSids`.
 
 The Coordinator shares catalog metadata and status, not an RDP tunnel. When a user selects a tile, the client connects to the configured RDP host directly; client-to-RDP reachability and RDP credentials remain separate requirements.
 

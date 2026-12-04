@@ -90,7 +90,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          Compress-Archive -Path artifacts/TeamConnect/* -DestinationPath artifacts/TeamConnect-win-x64.zip
           Compress-Archive -Path artifacts/Coordinator/* -DestinationPath artifacts/TeamConnect-Coordinator-win-x64.zip
           Compress-Archive -Path artifacts/CoordinatorAgent/* -DestinationPath artifacts/TeamConnect-Agent-win-x64.zip
           Compress-Archive -Path artifacts/Install/* -DestinationPath artifacts/TeamConnect-Install-Guide.zip
@@ -110,7 +109,6 @@ jobs:
         shell: pwsh
         run: |
           $assets = @(
-            'artifacts/TeamConnect-win-x64.zip',
             'artifacts/TeamConnect-Coordinator-win-x64.zip',
             'artifacts/TeamConnect-Agent-win-x64.zip',
             'artifacts/TeamConnect-Install-Guide.zip'
