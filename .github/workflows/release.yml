@@ -87,14 +87,13 @@ jobs:
           )
           gh release view $env:RELEASE_TAG *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:RELEASE_TAG @assets --clobber
+            $uploadArgs = @('release', 'upload', $env:RELEASE_TAG) + $assets + @('--clobber')
+            gh @uploadArgs
             if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
             }
           } else {
-            $releaseArgs = @(
-              'release', 'create', $env:RELEASE_TAG,
-              @assets,
+            $releaseArgs = @('release', 'create', $env:RELEASE_TAG) + $assets + @(
               '--title', "TeamConnect $env:RELEASE_TAG",
               '--generate-notes', '--verify-tag'
             )
