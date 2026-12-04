@@ -27,6 +27,8 @@ builder.Services.AddAuthentication(IISDefaults.AuthenticationScheme);
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<CoordinatorAgentHeartbeatStore>();
 builder.Services.AddHostedService<CoordinatorAgentConnectionWorker>();
+var reservationDirectory = Path.GetFullPath(builder.Configuration["FileLogging:Directory"] ?? "logs", AppContext.BaseDirectory);
+builder.Services.AddSingleton(new CoordinatorReservationStore(Path.Combine(reservationDirectory, "reservations.json")));
 
 var app = builder.Build();
 app.UseSerilogRequestLogging();
@@ -34,10 +36,11 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
-app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuration, CoordinatorAgentHeartbeatStore heartbeatStore) =>
+app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuration, CoordinatorAgentHeartbeatStore heartbeatStore, CoordinatorReservationStore reservationStore) =>
 {
     var catalog = configuration.GetSection("Catalog").Get<CoordinatorCatalogConfiguration>()
         ?? new CoordinatorCatalogConfiguration();
+    var reservations = reservationStore.GetAll();
     var now = DateTimeOffset.UtcNow;
     var visibleFolders = catalog.Folders
         .Where(folder => IsAllowed(user, folder.AllowedGroupSids))
@@ -66,13 +69,33 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
                     ConnectedUser = heartbeat?.ConnectedUser ?? (agentConfigured ? "" : machine.ConnectedUser),
                     ClientName = heartbeat?.ClientName ?? (agentConfigured ? "" : machine.ClientName),
                     ConnectedSince = heartbeat?.ConnectedSince ?? (agentConfigured ? null : machine.ConnectedSince),
-                    IdleSeconds = heartbeat?.IdleSeconds ?? (agentConfigured ? null : machine.IdleSeconds)
+                    IdleSeconds = heartbeat?.IdleSeconds ?? (agentConfigured ? null : machine.IdleSeconds),
+                    ReservationMessage = Guid.TryParse(machine.Id, out var reservationMachineId)
+                        && reservations.TryGetValue(reservationMachineId, out var reservationMessage)
+                            ? reservationMessage
+                            : ""
                 };
             }).ToList()
         })
         .ToList();
     return Results.Ok(new CoordinatorCatalogResponse { Folders = visibleFolders });
 }).RequireAuthorization();
+app.MapPut("/api/v1/folders/{folderId}/machines/{machineId:guid}/reservation",
+    async (string folderId, Guid machineId, CoordinatorReservationUpdateRequest request, ClaimsPrincipal user, IConfiguration configuration, CoordinatorReservationStore reservationStore, CancellationToken cancellationToken) =>
+    {
+        var catalog = configuration.GetSection("Catalog").Get<CoordinatorCatalogConfiguration>()
+            ?? new CoordinatorCatalogConfiguration();
+        var folder = catalog.Folders.FirstOrDefault(candidate => string.Equals(candidate.Id, folderId, StringComparison.OrdinalIgnoreCase));
+        if (folder is null || !IsAllowed(user, folder.AllowedGroupSids)
+            || !folder.Machines.Any(machine => Guid.TryParse(machine.Id, out var configuredMachineId) && configuredMachineId == machineId))
+            return Results.NotFound();
+        if (request.Message is null || request.Message.Length > CoordinatorReservationUpdateRequest.MaximumLength)
+            return Results.BadRequest($"Reservation messages must be no more than {CoordinatorReservationUpdateRequest.MaximumLength} characters.");
+
+        var message = request.Message.Trim();
+        await reservationStore.SetAsync(machineId, message, cancellationToken);
+        return Results.Ok(new CoordinatorReservationResponse { Message = string.IsNullOrWhiteSpace(message) ? "" : message });
+    }).RequireAuthorization();
 
 app.Run();
 
@@ -173,4 +196,16 @@ public sealed class CoordinatorMachineResponse
     public string ClientName { get; set; } = "";
     public DateTimeOffset? ConnectedSince { get; set; }
     public long? IdleSeconds { get; set; }
+    public string ReservationMessage { get; set; } = "";
+}
+
+public sealed class CoordinatorReservationUpdateRequest
+{
+    public const int MaximumLength = 1000;
+    public string? Message { get; set; } = "";
+}
+
+public sealed class CoordinatorReservationResponse
+{
+    public string Message { get; set; } = "";
 }

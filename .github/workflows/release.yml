@@ -79,16 +79,30 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         shell: pwsh
         run: |
-          $releaseArgs = @(
-            'release', 'create', $env:RELEASE_TAG,
+          $assets = @(
             'artifacts/TeamConnect-win-x64.zip',
             'artifacts/TeamConnect-Coordinator-win-x64.zip',
             'artifacts/TeamConnect-Agent-win-x64.zip',
-            'artifacts/TeamConnect-Install-Guide.zip',
-            '--title', "TeamConnect $env:RELEASE_TAG",
-            '--generate-notes', '--verify-tag'
+            'artifacts/TeamConnect-Install-Guide.zip'
           )
-          if ($env:RELEASE_TAG -match '-(preview|alpha|beta|rc)(\.|$)') {
-            $releaseArgs += '--prerelease'
+          gh release view $env:RELEASE_TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:RELEASE_TAG @assets --clobber
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+          } else {
+            $releaseArgs = @(
+              'release', 'create', $env:RELEASE_TAG,
+              @assets,
+              '--title', "TeamConnect $env:RELEASE_TAG",
+              '--generate-notes', '--verify-tag'
+            )
+            if ($env:RELEASE_TAG -match '-(preview|alpha|beta|rc)(\.|$)') {
+              $releaseArgs += '--prerelease'
+            }
+            gh @releaseArgs
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
           }
-          gh @releaseArgs

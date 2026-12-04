@@ -19,6 +19,7 @@ using WpfBrushes = System.Windows.Media.Brushes;
 using WpfColor = System.Windows.Media.Color;
 using WpfBrush = System.Windows.Media.Brush;
 using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
+using WpfVerticalAlignment = System.Windows.VerticalAlignment;
 using WpfMessageBox = System.Windows.MessageBox;
 using WpfButton = System.Windows.Controls.Button;
 using WpfTextBox = System.Windows.Controls.TextBox;
@@ -148,7 +149,8 @@ public partial class MainWindow : Window
         };
         System.Windows.Automation.AutomationProperties.SetName(closeButton, $"Close {title} session");
         closeButton.Click += CloseSession_Click;
-        var indicator = new TextBlock { Text = "●", Foreground = new SolidColorBrush(WpfColor.FromRgb(154, 162, 178)), FontSize = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        var indicator = new TextBlock { Text = "●", FontSize = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        indicator.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
         _sessionIndicators.Add(tab, indicator);
         header.Children.Add(indicator);
         header.Children.Add(new TextBlock { Text = title, MaxWidth = 105, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
@@ -401,13 +403,18 @@ public partial class MainWindow : Window
     private FrameworkElement MakeConnectionPlaceholder(string title, string detail, string status, SessionTab? reconnectTab = null)
     {
         var panel = new StackPanel { HorizontalAlignment = WpfHorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 500 };
-        panel.Children.Add(new Border
-        {
-            Width = 52, Height = 52, CornerRadius = new CornerRadius(15), Background = new SolidColorBrush(WpfColor.FromRgb(37, 54, 90)),
-            Child = new TextBlock { Text = status == "Connected" ? "✓" : "▣", Foreground = new SolidColorBrush(WpfColor.FromRgb(145, 171, 247)), FontSize = 24, HorizontalAlignment = WpfHorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
-        });
-        panel.Children.Add(new TextBlock { Text = title, Foreground = WpfBrushes.White, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = WpfHorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) });
-        panel.Children.Add(new TextBlock { Text = detail, Foreground = new SolidColorBrush(WpfColor.FromRgb(154, 162, 178)), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 0) });
+        var icon = new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(15) };
+        icon.SetResourceReference(Border.BackgroundProperty, "DialogIconBrush");
+        var iconText = new TextBlock { Text = status == "Connected" ? "✓" : "▣", FontSize = 24, HorizontalAlignment = WpfHorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        iconText.SetResourceReference(TextBlock.ForegroundProperty, "DialogIconForegroundBrush");
+        icon.Child = iconText;
+        panel.Children.Add(icon);
+        var titleText = new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = WpfHorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
+        titleText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+        panel.Children.Add(titleText);
+        var detailText = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+        detailText.SetResourceReference(TextBlock.ForegroundProperty, "DialogDetailBrush");
+        panel.Children.Add(detailText);
         if (reconnectTab is not null)
         {
             var reconnectButton = new WpfButton
@@ -431,9 +438,7 @@ public partial class MainWindow : Window
     {
         tab.IsConnected = connected;
         if (_sessionIndicators.TryGetValue(tab, out var indicator))
-            indicator.Foreground = connected
-                ? new SolidColorBrush(WpfColor.FromRgb(102, 213, 160))
-                : new SolidColorBrush(WpfColor.FromRgb(154, 162, 178));
+            indicator.SetResourceReference(TextBlock.ForegroundProperty, connected ? "StatusAvailableBrush" : "MutedBrush");
         UpdateSummary();
         UpdateSessionContentMargin();
     }
@@ -849,6 +854,33 @@ public partial class MainWindow : Window
         await SaveFoldersAsync();
     }
 
+    private async void ReservationMessage_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetBookmarkFromSender(sender) is not { IsCoordinatorManaged: true } bookmark
+            || !bookmark.Folder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var message = PromptForReservationMessage(bookmark.CoordinatorReservationMessage);
+        if (message is null) return;
+        var folderId = bookmark.Folder[CoordinatorFolderPrefix.Length..];
+        try
+        {
+            var savedMessage = await _coordinatorClient.UpdateReservationMessageAsync(_coordinatorBaseUrl, folderId, bookmark.Id, message);
+            await RefreshCoordinatorCatalogAsync();
+            if (_coordinatorBookmarks.Any(current => current.Id == bookmark.Id
+                && string.Equals(current.CoordinatorReservationMessage, savedMessage, StringComparison.Ordinal)))
+                StatusText.Text = $"Reservation message updated · {bookmark.Label}";
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            StatusText.Text = ex.Message;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException or TaskCanceledException)
+        {
+            StatusText.Text = $"Could not update reservation message: {ex.Message}";
+        }
+    }
+
     private async void DeleteBookmark_Click(object sender, RoutedEventArgs e)
     {
         if (GetBookmarkFromSender(sender) is not { IsCoordinatorManaged: false } selected) return;
@@ -857,6 +889,63 @@ public partial class MainWindow : Window
         RefreshFolderTree();
         UpdateBookmarkView();
         await SaveBookmarksAsync();
+    }
+
+    private string? PromptForReservationMessage(string currentMessage)
+    {
+        var dialog = new Window
+        {
+            Title = "Reservation message",
+            Owner = this,
+            Width = 520,
+            Height = 330,
+            MinWidth = 440,
+            MinHeight = 280,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.CanResize,
+            Background = (WpfBrush)FindResource("PanelBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
+        };
+        dialog.Resources.Add(typeof(WpfTextBox), FindResource("BookmarkDialogTextBoxStyle"));
+        var grid = new Grid { Margin = new Thickness(22) };
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var heading = new StackPanel();
+        heading.Children.Add(new TextBlock { Text = "Reservation message", FontSize = 20, FontWeight = FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = "Visible to everyone who can access this folder. Leave it empty to clear the message.", Foreground = (WpfBrush)FindResource("MutedBrush"), FontSize = 12, Margin = new Thickness(0, 5, 0, 14), TextWrapping = TextWrapping.Wrap });
+        grid.Children.Add(heading);
+
+        var message = new WpfTextBox
+        {
+            Text = currentMessage,
+            MaxLength = 1000,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalContentAlignment = WpfVerticalAlignment.Top,
+            MinHeight = 120,
+            Padding = new Thickness(10)
+        };
+        Grid.SetRow(message, 1);
+        grid.Children.Add(message);
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+        var cancel = new WpfButton { Content = "Cancel", MinWidth = 96, Height = 38, IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
+        buttons.Children.Add(cancel);
+        if (!string.IsNullOrWhiteSpace(currentMessage))
+        {
+            var delete = new WpfButton { Content = "Delete message", MinWidth = 124, Height = 38, Margin = new Thickness(0, 0, 8, 0) };
+            buttons.Children.Add(delete);
+            delete.Click += (_, _) => { message.Clear(); dialog.DialogResult = true; dialog.Close(); };
+        }
+        var save = new WpfButton { Content = "Save message", MinWidth = 130, Height = 38, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
+        buttons.Children.Add(save);
+        save.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
+        Grid.SetRow(buttons, 2);
+        grid.Children.Add(buttons);
+        dialog.Content = grid;
+        dialog.Loaded += (_, _) => message.Focus();
+        return dialog.ShowDialog() == true ? message.Text : null;
     }
 
     private bool ConfirmDeleteBookmark(RdpBookmark bookmark)
@@ -902,6 +991,55 @@ public partial class MainWindow : Window
         delete.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
         buttons.Children.Add(cancel);
         buttons.Children.Add(delete);
+        Grid.SetRow(buttons, 2);
+        layout.Children.Add(buttons);
+        dialog.Content = layout;
+        return dialog.ShowDialog() == true;
+    }
+
+    private bool ConfirmReservationConnection(RdpBookmark bookmark)
+    {
+        var dialog = new Window
+        {
+            Title = "Reservation notice",
+            Owner = this,
+            Width = 480,
+            Height = 270,
+            MinWidth = 440,
+            MinHeight = 240,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.CanResize,
+            Background = (WpfBrush)FindResource("PanelBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
+        };
+        var layout = new Grid { Margin = new Thickness(22) };
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.Children.Add(new TextBlock { Text = $"Reservation for {bookmark.Label}", FontSize = 18, FontWeight = FontWeights.SemiBold });
+        var detail = new TextBlock
+        {
+            Text = $"{bookmark.CoordinatorReservationMessage}\n\nDo you want to connect anyway?",
+            Foreground = (WpfBrush)FindResource("MutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 10, 0, 12)
+        };
+        Grid.SetRow(detail, 1);
+        layout.Children.Add(detail);
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
+        var cancel = new WpfButton { Content = "Cancel", MinWidth = 86, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        var connect = new WpfButton
+        {
+            Content = "Connect anyway",
+            MinWidth = 130,
+            IsDefault = true,
+            Background = new SolidColorBrush(WpfColor.FromRgb(157, 56, 67)),
+            BorderBrush = new SolidColorBrush(WpfColor.FromRgb(187, 76, 86)),
+            Foreground = WpfBrushes.White
+        };
+        connect.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(connect);
         Grid.SetRow(buttons, 2);
         layout.Children.Add(buttons);
         dialog.Content = layout;
@@ -1164,7 +1302,8 @@ public partial class MainWindow : Window
                         CoordinatorConnectedUser = machine.ConnectedUser,
                         CoordinatorClientName = machine.ClientName,
                         CoordinatorConnectedSince = machine.ConnectedSince,
-                        CoordinatorIdleSeconds = machine.IdleSeconds
+                        CoordinatorIdleSeconds = machine.IdleSeconds,
+                        CoordinatorReservationMessage = machine.ReservationMessage
                     });
                 }
             }
@@ -1465,9 +1604,11 @@ public partial class MainWindow : Window
             BookmarkFolders.Items.Add(CreateFolderTreeItem(folder, folder, count));
         }
 
+        var sharedHeader = new TextBlock { Text = "Shared by coordinator", FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(5, 5, 0, 5) };
+        sharedHeader.SetResourceReference(TextBlock.ForegroundProperty, "FolderAccentBrush");
         var sharedFolders = new TreeViewItem
         {
-            Header = new TextBlock { Text = "Shared by coordinator", Foreground = new SolidColorBrush(WpfColor.FromRgb(143, 177, 255)), FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(5, 5, 0, 5) },
+            Header = sharedHeader,
             IsExpanded = true,
             Tag = null
         };
@@ -1494,7 +1635,7 @@ public partial class MainWindow : Window
         selectedItem.IsSelected = true;
     }
 
-    private static TreeViewItem CreateFolderTreeItem(string tag, string label, int count)
+    private TreeViewItem CreateFolderTreeItem(string tag, string label, int count)
     {
         var isCoordinatorFolder = tag.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase);
         var grid = new Grid();
@@ -1505,26 +1646,28 @@ public partial class MainWindow : Window
         var icon = new TextBlock
         {
             Text = tag == AllFolders ? "▦" : isCoordinatorFolder ? "◈" : "▰",
-            Foreground = new SolidColorBrush(tag == AllFolders || isCoordinatorFolder ? WpfColor.FromRgb(143, 177, 255) : WpfColor.FromRgb(255, 202, 112)),
             FontSize = 17,
             Margin = new Thickness(0, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
+        icon.SetResourceReference(TextBlock.ForegroundProperty, tag == AllFolders || isCoordinatorFolder ? "FolderAccentBrush" : "FolderLocalBrush");
         var name = new TextBlock
         {
             Text = label,
-            Foreground = new SolidColorBrush(WpfColor.FromRgb(236, 240, 248)),
             FontSize = 14,
             VerticalAlignment = VerticalAlignment.Center
         };
+        name.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+        var countText = new TextBlock { Text = count.ToString(), FontSize = 12, FontWeight = FontWeights.SemiBold };
+        countText.SetResourceReference(TextBlock.ForegroundProperty, "FolderCountTextBrush");
         var countBadge = new Border
         {
-            Background = new SolidColorBrush(WpfColor.FromRgb(54, 64, 83)),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(8, 2, 8, 2),
             Margin = new Thickness(10, 0, 2, 0),
-            Child = new TextBlock { Text = count.ToString(), Foreground = new SolidColorBrush(WpfColor.FromRgb(215, 222, 235)), FontSize = 12, FontWeight = FontWeights.SemiBold }
+            Child = countText
         };
+        countBadge.SetResourceReference(Border.BackgroundProperty, "FolderCountBrush");
         Grid.SetColumn(name, 1);
         Grid.SetColumn(countBadge, 2);
         grid.Children.Add(icon);
@@ -1699,6 +1842,14 @@ public partial class MainWindow : Window
         _ = ConnectBookmarkAsync(bookmark);
     }
 
+    private void ReservationMessage_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2 || sender is not FrameworkElement { DataContext: RdpBookmark bookmark }) return;
+        e.Handled = true;
+        BookmarkTiles.SelectedItem = bookmark;
+        ReservationMessage_Click(sender, e);
+    }
+
     private void BookmarkTile_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: RdpBookmark bookmark } tile)
@@ -1716,6 +1867,10 @@ public partial class MainWindow : Window
             {
                 item.IsEnabled = !bookmark.IsCoordinatorManaged;
             }
+            else if (item.Header?.ToString() == "Reservation message…")
+            {
+                item.Visibility = bookmark.IsCoordinatorManaged ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
     }
 
@@ -1726,6 +1881,8 @@ public partial class MainWindow : Window
             StatusText.Text = "This shared desktop is no longer available from the coordinator.";
             return;
         }
+        if (bookmark.CoordinatorHasReservationMessage && !ConfirmReservationConnection(bookmark))
+            return;
         SessionsTabs.SelectedItem = ConnectionsTab;
         _selectedBookmarkFolder = bookmark.Folder;
         RefreshFolderTree();

@@ -21,19 +21,40 @@ public sealed class CoordinatorClient : IDisposable
 
     public async Task<CoordinatorCatalog> GetCatalogAsync(string baseUrl, CancellationToken cancellationToken = default)
     {
+        var coordinatorUri = CreateCoordinatorUri(baseUrl);
+        var endpoint = new Uri(coordinatorUri, "api/v1/catalog");
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        EnsureAuthorized(response);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<CoordinatorCatalog>(cancellationToken: cancellationToken)
+            ?? throw new InvalidDataException("The coordinator returned an empty catalog.");
+    }
+
+    public async Task<string> UpdateReservationMessageAsync(string baseUrl, string folderId, Guid machineId, string message, CancellationToken cancellationToken = default)
+    {
+        var coordinatorUri = CreateCoordinatorUri(baseUrl);
+        var endpoint = new Uri(coordinatorUri, $"api/v1/folders/{Uri.EscapeDataString(folderId)}/machines/{machineId:D}/reservation");
+        using var response = await _httpClient.PutAsJsonAsync(endpoint, new CoordinatorReservationUpdateRequest { Message = message }, cancellationToken);
+        EnsureAuthorized(response);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<CoordinatorReservationResponse>(cancellationToken: cancellationToken)
+            ?? throw new InvalidDataException("The coordinator returned an empty reservation response.")).Message;
+    }
+
+    private static Uri CreateCoordinatorUri(string baseUrl)
+    {
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var coordinatorUri)
             || (coordinatorUri.Scheme != Uri.UriSchemeHttps && !(coordinatorUri.IsLoopback && coordinatorUri.Scheme == Uri.UriSchemeHttp))
             || !string.IsNullOrEmpty(coordinatorUri.UserInfo))
             throw new InvalidOperationException("Enter an HTTPS coordinator URL. HTTP is allowed only for localhost during development.");
+        return coordinatorUri;
+    }
 
-        var endpoint = new Uri(coordinatorUri, "api/v1/catalog");
-        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
-        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+    private static void EnsureAuthorized(HttpResponseMessage response)
+    {
         if (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden)
             throw new UnauthorizedAccessException("The coordinator rejected your Windows account or you do not have access to its shared folders.");
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<CoordinatorCatalog>(cancellationToken: cancellationToken)
-            ?? throw new InvalidDataException("The coordinator returned an empty catalog.");
     }
 
     public void Dispose() => _httpClient.Dispose();

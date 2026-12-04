@@ -29,6 +29,12 @@ public sealed class RdpBookmark
     public DateTimeOffset? CoordinatorConnectedSince { get; set; }
     [JsonIgnore]
     public long? CoordinatorIdleSeconds { get; set; }
+    [JsonIgnore]
+    public string CoordinatorReservationMessage { get; set; } = "";
+    [JsonIgnore]
+    public bool CoordinatorHasReservationMessage => !string.IsNullOrWhiteSpace(CoordinatorReservationMessage);
+    [JsonIgnore]
+    public string CoordinatorReservationDisplay => CoordinatorReservationMessage;
 
     public string Label => string.IsNullOrWhiteSpace(Name) ? Host : Name;
     [JsonIgnore]

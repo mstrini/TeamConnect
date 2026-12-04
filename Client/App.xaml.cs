@@ -1,5 +1,70 @@
+using Microsoft.Win32;
+using System.Windows;
+using System.Windows.Media;
+
 namespace TeamConnect.Client;
 
 public partial class App : System.Windows.Application
 {
+    private static readonly IReadOnlyDictionary<string, string> DarkPalette = new Dictionary<string, string>
+    {
+        ["WindowBrush"] = "#111318", ["PanelBrush"] = "#191C23", ["PanelRaisedBrush"] = "#20242D", ["LineBrush"] = "#2B303B",
+        ["TextBrush"] = "#F3F4F6", ["MutedBrush"] = "#9AA2B2", ["ButtonBackgroundBrush"] = "#252A34", ["ButtonHoverBrush"] = "#303746",
+        ["TextBoxBackgroundBrush"] = "#111318", ["TextBoxBorderBrush"] = "#363D4A", ["TabSelectedBrush"] = "#222630", ["TabHoverBrush"] = "#252A34",
+        ["ComboItemBrush"] = "#191C23", ["SelectionBrush"] = "#315EA8", ["HoverBorderBrush"] = "#7896C8", ["CheckBorderBrush"] = "#626C7E",
+        ["TitleBarBrush"] = "#15171D", ["TreeHoverBrush"] = "#293247", ["FolderSelectionBrush"] = "#315EA8", ["InputPanelBrush"] = "#14171D",
+        ["TileBorderBrush"] = "#46536B", ["TileBrush"] = "#202633", ["TileHoverBrush"] = "#273249", ["TileSelectedBrush"] = "#2A3853",
+        ["TileSelectedBorderBrush"] = "#6EA0FF", ["TileIconBrush"] = "#25365A", ["TileIconForegroundBrush"] = "#8EACFF", ["StatusAvailableBrush"] = "#83D6A9",
+        ["StatusUnknownBrush"] = "#E6C978", ["StatusOfflineBrush"] = "#F08080", ["StatusBusyBrush"] = "#FFB86B", ["ReservationBrush"] = "#3A3322",
+        ["ReservationHeaderBrush"] = "#F3D28B", ["ReservationTextBrush"] = "#F4E6C7", ["FolderAccentBrush"] = "#8FB1FF", ["FolderLocalBrush"] = "#FFCA70",
+        ["FolderCountBrush"] = "#364053", ["FolderCountTextBrush"] = "#D7DEEB", ["DialogIconBrush"] = "#25365A", ["DialogIconForegroundBrush"] = "#91ABF7",
+        ["DialogDetailBrush"] = "#9AA2B2"
+    };
+
+    private static readonly IReadOnlyDictionary<string, string> LightPalette = new Dictionary<string, string>
+    {
+        ["WindowBrush"] = "#F3F5F8", ["PanelBrush"] = "#FFFFFF", ["PanelRaisedBrush"] = "#F7F8FA", ["LineBrush"] = "#D9DEE7",
+        ["TextBrush"] = "#202633", ["MutedBrush"] = "#626D7D", ["ButtonBackgroundBrush"] = "#F0F2F6", ["ButtonHoverBrush"] = "#E4E9F1",
+        ["TextBoxBackgroundBrush"] = "#FFFFFF", ["TextBoxBorderBrush"] = "#C6CEDA", ["TabSelectedBrush"] = "#FFFFFF", ["TabHoverBrush"] = "#E8ECF2",
+        ["ComboItemBrush"] = "#FFFFFF", ["SelectionBrush"] = "#DCE8FF", ["HoverBorderBrush"] = "#7798D0", ["CheckBorderBrush"] = "#8B96A6",
+        ["TitleBarBrush"] = "#E8ECF2", ["TreeHoverBrush"] = "#E8EDF5", ["FolderSelectionBrush"] = "#DCE8FF", ["InputPanelBrush"] = "#F7F8FA",
+        ["TileBorderBrush"] = "#D2D9E3", ["TileBrush"] = "#FFFFFF", ["TileHoverBrush"] = "#F4F7FC", ["TileSelectedBrush"] = "#E9F0FF",
+        ["TileSelectedBorderBrush"] = "#4F7DFF", ["TileIconBrush"] = "#E5EDFF", ["TileIconForegroundBrush"] = "#4169C8", ["StatusAvailableBrush"] = "#287A4C",
+        ["StatusUnknownBrush"] = "#8A6812", ["StatusOfflineBrush"] = "#B93E48", ["StatusBusyBrush"] = "#A85B0A", ["ReservationBrush"] = "#FFF3D6",
+        ["ReservationHeaderBrush"] = "#76550A", ["ReservationTextBrush"] = "#4B390E", ["FolderAccentBrush"] = "#365FAF", ["FolderLocalBrush"] = "#93620B",
+        ["FolderCountBrush"] = "#E9EDF3", ["FolderCountTextBrush"] = "#465164", ["DialogIconBrush"] = "#E5EDFF", ["DialogIconForegroundBrush"] = "#4169C8",
+        ["DialogDetailBrush"] = "#626D7D"
+    };
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        ApplyWindowsTheme();
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        base.OnStartup(e);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        base.OnExit(e);
+    }
+
+    private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) =>
+        Dispatcher.BeginInvoke(ApplyWindowsTheme);
+
+    private void ApplyWindowsTheme()
+    {
+        var useLightTheme = false;
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        if (key?.GetValue("AppsUseLightTheme") is int setting)
+            useLightTheme = setting != 0;
+
+        var palette = useLightTheme ? LightPalette : DarkPalette;
+        foreach (var (resourceKey, colorValue) in palette)
+        {
+            var brush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(colorValue));
+            brush.Freeze();
+            Resources[resourceKey] = brush;
+        }
+    }
 }

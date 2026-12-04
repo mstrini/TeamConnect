@@ -28,6 +28,17 @@ public sealed class CoordinatorMachine
     public string ClientName { get; set; } = "";
     public DateTimeOffset? ConnectedSince { get; set; }
     public long? IdleSeconds { get; set; }
+    public string ReservationMessage { get; set; } = "";
+}
+
+public sealed class CoordinatorReservationUpdateRequest
+{
+    public string Message { get; set; } = "";
+}
+
+public sealed class CoordinatorReservationResponse
+{
+    public string Message { get; set; } = "";
 }
 
 public sealed class CoordinatorConnectionSettings
