@@ -43,6 +43,10 @@ jobs:
       - name: Publish client
         run: dotnet publish Client/TeamConnect.Client.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:Version=${{ env.APP_VERSION }} -o artifacts/TeamConnect
 
+      - name: Include license files in client
+        shell: pwsh
+        run: Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt artifacts/TeamConnect/
+
       - name: Build client installer (Velopack)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -57,7 +61,7 @@ jobs:
           vpk download github --repoUrl $repoUrl --token $env:GH_TOKEN -o artifacts/ClientReleases @preArgs
           $global:LASTEXITCODE = 0
           vpk pack --packId TeamConnect.Client --packVersion $env:APP_VERSION --packDir artifacts/TeamConnect `
-            --mainExe TeamConnect.exe --packTitle TeamConnect --packAuthors TeamConnect `
+            --mainExe TeamConnect.exe --packTitle TeamConnect --packAuthors mstrini `
             --icon Client/Assets/TeamConnect.ico --outputDir artifacts/ClientReleases
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -85,6 +89,13 @@ jobs:
           Copy-Item Coordinator.Agent/appsettings.example.json artifacts/CoordinatorAgent/appsettings.example.json
           Copy-Item Coordinator.Agent/Install-AgentService.ps1 artifacts/CoordinatorAgent/Install-AgentService.ps1
           Copy-Item Coordinator.Agent/README.md artifacts/CoordinatorAgent/README.md
+
+      - name: Include license files in server packages
+        shell: pwsh
+        run: |
+          foreach ($dir in 'artifacts/Coordinator', 'artifacts/CoordinatorAgent', 'artifacts/Install') {
+            Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt $dir/
+          }
 
       - name: Package release assets
         if: startsWith(github.ref, 'refs/tags/v')

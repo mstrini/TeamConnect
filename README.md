@@ -153,3 +153,7 @@ The Coordinator shares catalog metadata and status, not an RDP tunnel. When a us
 A tag `vX.Y.Z-preview.N` creates a GitHub **pre-release**; a stable `vX.Y.Z` tag creates a normal release. Both include client, Coordinator, Agent, and installation-guide ZIP assets. The API and Agent status are in memory. Agent heartbeats show status only and do not reserve a machine or prevent multiple RDP connections. Keep this repository and all deployment artifacts restricted to authorized users.
 
 See [Coordinator details](Coordinator/README.md) and [Agent details](Coordinator.Agent/README.md).
+
+## License
+
+TeamConnect is released under the [MIT License](LICENSE). Third-party components and their licenses are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); both files are included in every release package.
