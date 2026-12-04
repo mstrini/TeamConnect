@@ -49,6 +49,7 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
             {
                 var heartbeat = heartbeatStore.GetLive(machine.Id, now);
                 var agentConfigured = !string.IsNullOrWhiteSpace(machine.AgentCertificateSha256)
+                    || !string.IsNullOrWhiteSpace(machine.AgentCertificateThumbprint)
                     || !string.IsNullOrWhiteSpace(machine.AgentTokenSha256);
                 return new CoordinatorMachineResponse
                 {
@@ -129,6 +130,7 @@ public sealed class CoordinatorMachineConfiguration
     public string AgentHost { get; set; } = "";
     public int AgentPort { get; set; } = 8467;
     public string AgentCertificateSha256 { get; set; } = "";
+    public string AgentCertificateThumbprint { get; set; } = "";
     public string AgentTokenSha256 { get; set; } = "";
     public int Port { get; set; } = 3389;
     public string Username { get; set; } = "";

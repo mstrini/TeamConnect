@@ -19,7 +19,8 @@ public sealed class CoordinatorAgentConnectionWorker(
     {
         var machines = configuration.GetSection("Catalog").Get<CoordinatorCatalogConfiguration>()?.Folders
             .SelectMany(folder => folder.Machines)
-            .Where(machine => !string.IsNullOrWhiteSpace(machine.AgentCertificateSha256))
+            .Where(machine => !string.IsNullOrWhiteSpace(machine.AgentCertificateSha256)
+                || !string.IsNullOrWhiteSpace(machine.AgentCertificateThumbprint))
             .ToArray() ?? [];
         if (machines.Length == 0)
         {
@@ -27,19 +28,30 @@ public sealed class CoordinatorAgentConnectionWorker(
             return;
         }
 
-        var clientCertificateFingerprint = configuration["AgentTransport:CoordinatorClientCertificateSha256"] ?? "";
-        if (NormalizeFingerprint(clientCertificateFingerprint).Length != 64)
-            throw new InvalidOperationException("AgentTransport:CoordinatorClientCertificateSha256 must be configured as a SHA-256 certificate fingerprint when agents are enabled.");
+        var clientCertificateSubject = configuration["AgentTransport:CoordinatorClientCertificateSubject"] ?? "";
+        var clientCertificateIssuer = configuration["AgentTransport:CoordinatorClientCertificateIssuer"] ?? "";
+        if (string.IsNullOrWhiteSpace(clientCertificateSubject) || string.IsNullOrWhiteSpace(clientCertificateIssuer))
+            throw new InvalidOperationException("AgentTransport:CoordinatorClientCertificateSubject and AgentTransport:CoordinatorClientCertificateIssuer must be configured when agents are enabled.");
         ValidateMachines(machines);
 
-        using var clientCertificate = LoadClientCertificate(clientCertificateFingerprint);
+        using (var selectedCertificate = LoadClientCertificate(clientCertificateSubject, clientCertificateIssuer))
+        {
+            logger.LogInformation(
+                "Selected Coordinator client certificate {CertificateSubject} issued by {CertificateIssuer}, valid until {NotAfter}, SHA-256 {Fingerprint}.",
+                selectedCertificate.GetNameInfo(X509NameType.SimpleName, forIssuer: false),
+                selectedCertificate.GetNameInfo(X509NameType.SimpleName, forIssuer: true),
+                selectedCertificate.NotAfter,
+                selectedCertificate.GetCertHashString(HashAlgorithmName.SHA256));
+        }
         logger.LogInformation("Starting coordinator-initiated connections to {AgentCount} configured agents.", machines.Length);
-        await Task.WhenAll(machines.Select(machine => RunAgentConnectionAsync(machine, clientCertificate, stoppingToken)));
+        await Task.WhenAll(machines.Select(machine => RunAgentConnectionAsync(
+            machine, clientCertificateSubject, clientCertificateIssuer, stoppingToken)));
     }
 
     private async Task RunAgentConnectionAsync(
         CoordinatorMachineConfiguration machine,
-        X509Certificate2 clientCertificate,
+        string clientCertificateSubject,
+        string clientCertificateIssuer,
         CancellationToken stoppingToken)
     {
         var agentHost = string.IsNullOrWhiteSpace(machine.AgentHost) ? machine.Host : machine.AgentHost;
@@ -51,6 +63,7 @@ public sealed class CoordinatorAgentConnectionWorker(
         {
             try
             {
+                using var clientCertificate = LoadClientCertificate(clientCertificateSubject, clientCertificateIssuer);
                 using var client = new TcpClient();
                 using (var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
                 {
@@ -71,7 +84,8 @@ public sealed class CoordinatorAgentConnectionWorker(
                     CertificateRevocationCheckMode = X509RevocationMode.Online
                 }, handshakeTimeout.Token);
 
-                logger.LogInformation("Mutually authenticated connection established to agent {MachineId} at {AgentHost}:{AgentPort}.", machine.Id, agentHost, machine.AgentPort);
+                logger.LogInformation("Mutually authenticated connection established to agent {MachineId} at {AgentHost}:{AgentPort} using Coordinator certificate SHA-256 {CoordinatorCertificateFingerprint}.",
+                    machine.Id, agentHost, machine.AgentPort, clientCertificate.GetCertHashString(HashAlgorithmName.SHA256));
                 retryDelay = TimeSpan.FromSeconds(5);
                 await ReceiveHeartbeatsAsync(tls, machine, stoppingToken);
             }
@@ -151,33 +165,41 @@ public sealed class CoordinatorAgentConnectionWorker(
         foreach (var machine in machines)
         {
             var agentHost = string.IsNullOrWhiteSpace(machine.AgentHost) ? machine.Host : machine.AgentHost;
-            var fingerprint = NormalizeFingerprint(machine.AgentCertificateSha256);
+            var fingerprint = NormalizeFingerprint(string.IsNullOrWhiteSpace(machine.AgentCertificateThumbprint)
+                ? machine.AgentCertificateSha256
+                : machine.AgentCertificateThumbprint);
             if (string.IsNullOrWhiteSpace(machine.Id) || machine.Id.Length > 100 || !ids.Add(machine.Id)
                 || string.IsNullOrWhiteSpace(agentHost) || machine.AgentPort is < 1 or > 65535
-                || fingerprint.Length != 64)
+                || fingerprint.Length is not (40 or 64))
                 throw new InvalidOperationException($"Agent connection configuration is invalid or duplicated for machine '{machine.Id}'.");
         }
     }
 
-    private static X509Certificate2 LoadClientCertificate(string thumbprint)
+    private static X509Certificate2 LoadClientCertificate(string expectedSubject, string expectedIssuer)
     {
         using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
         store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
-        var normalizedFingerprint = NormalizeFingerprint(thumbprint);
-        var certificate = store.Certificates.Cast<X509Certificate2>()
-            .FirstOrDefault(candidate => string.Equals(candidate.GetCertHashString(HashAlgorithmName.SHA256), normalizedFingerprint, StringComparison.OrdinalIgnoreCase));
-        if (certificate is null || !certificate.HasPrivateKey
-            || DateTime.UtcNow < certificate.NotBefore.ToUniversalTime()
-            || DateTime.UtcNow > certificate.NotAfter.ToUniversalTime())
-            throw new InvalidOperationException($"A valid coordinator client certificate with SHA-256 fingerprint '{normalizedFingerprint}' and private key was not found in Local Computer\\Personal.");
+        var now = DateTime.UtcNow;
+        var candidates = store.Certificates.Cast<X509Certificate2>()
+            .Where(certificate => certificate.HasPrivateKey
+                && now >= certificate.NotBefore.ToUniversalTime()
+                && now <= certificate.NotAfter.ToUniversalTime()
+                && string.Equals(certificate.GetNameInfo(X509NameType.SimpleName, forIssuer: false), expectedSubject, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(certificate.GetNameInfo(X509NameType.SimpleName, forIssuer: true), expectedIssuer, StringComparison.OrdinalIgnoreCase)
+                && HasEnhancedKeyUsage(certificate, "1.3.6.1.5.5.7.3.2"))
+            .OrderByDescending(certificate => certificate.NotBefore)
+            .ThenByDescending(certificate => certificate.NotAfter)
+            .ToArray();
+        if (candidates.Length == 0)
+            throw new InvalidOperationException($"No current coordinator client certificate with private key, subject '{expectedSubject}', issuer '{expectedIssuer}', and Client Authentication EKU was found in Local Computer\\Personal.");
 
-        var hasClientAuthenticationUsage = certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>()
-            .SelectMany(extension => extension.EnhancedKeyUsages.Cast<System.Security.Cryptography.Oid>())
-            .Any(oid => oid.Value == "1.3.6.1.5.5.7.3.2");
-        if (!hasClientAuthenticationUsage)
-            throw new InvalidOperationException("The coordinator client certificate is missing the Client Authentication EKU.");
-        return certificate;
+        return candidates[0];
     }
+
+    private static bool HasEnhancedKeyUsage(X509Certificate2 certificate, string requiredOid) =>
+        certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>()
+            .SelectMany(extension => extension.EnhancedKeyUsages.Cast<System.Security.Cryptography.Oid>())
+            .Any(oid => oid.Value == requiredOid);
 
     private bool ValidateAgentCertificate(
         X509Certificate? certificate,
@@ -187,9 +209,17 @@ public sealed class CoordinatorAgentConnectionWorker(
         string agentHost)
     {
         var presentedFingerprint = certificate?.GetCertHashString(HashAlgorithmName.SHA256) ?? "(none)";
-        var expectedFingerprint = NormalizeFingerprint(machine.AgentCertificateSha256);
+        var configuredFingerprint = string.IsNullOrWhiteSpace(machine.AgentCertificateThumbprint)
+            ? machine.AgentCertificateSha256
+            : machine.AgentCertificateThumbprint;
+        var expectedFingerprint = NormalizeFingerprint(configuredFingerprint);
+        var actualFingerprint = certificate is null
+            ? "(none)"
+            : expectedFingerprint.Length == 40
+                ? certificate.GetCertHashString(HashAlgorithmName.SHA1)
+                : presentedFingerprint;
         var fingerprintMatches = certificate is not null
-            && string.Equals(NormalizeFingerprint(presentedFingerprint), expectedFingerprint, StringComparison.OrdinalIgnoreCase);
+            && string.Equals(NormalizeFingerprint(actualFingerprint), expectedFingerprint, StringComparison.OrdinalIgnoreCase);
         if (certificate is null || errors != SslPolicyErrors.None || !fingerprintMatches)
         {
             var chainStatuses = chain is null
@@ -199,7 +229,7 @@ public sealed class CoordinatorAgentConnectionWorker(
                 chainStatuses = "none";
 
             logger.LogWarning(
-                "Rejected TLS certificate from agent {MachineId} at {AgentHost}:{AgentPort}. Subject {CertificateSubject}; policy errors {PolicyErrors}; chain statuses {ChainStatuses}; presented SHA-256 {PresentedFingerprint}; configured SHA-256 {ExpectedFingerprint}; fingerprint matches: {FingerprintMatches}.",
+                "Rejected TLS certificate from agent {MachineId} at {AgentHost}:{AgentPort}. Subject {CertificateSubject}; policy errors {PolicyErrors}; chain statuses {ChainStatuses}; presented SHA-256 {PresentedFingerprint}; configured pin {ExpectedFingerprint}; pin matches: {FingerprintMatches}.",
                 machine.Id,
                 agentHost,
                 machine.AgentPort,

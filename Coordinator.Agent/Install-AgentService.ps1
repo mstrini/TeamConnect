@@ -35,11 +35,17 @@ if ($null -eq $agentSettings -or $agentSettings.ListenPort -lt 1 -or $agentSetti
 	throw 'Agent ListenPort must be configured between 1 and 65535.'
 }
 $listenAddress = $null
+$agentCertificatePin = if ([string]::IsNullOrWhiteSpace($agentSettings.AgentCertificateThumbprint)) {
+	$agentSettings.AgentCertificateSha256
+} else {
+	$agentSettings.AgentCertificateThumbprint
+}
 if ([string]::IsNullOrWhiteSpace($agentSettings.MachineId) -or
 	-not [System.Net.IPAddress]::TryParse($agentSettings.ListenAddress, [ref]$listenAddress) -or
-	$agentSettings.AgentCertificateSha256 -notmatch '^[0-9A-Fa-f]{64}$' -or
-	$agentSettings.CoordinatorCertificateSha256 -notmatch '^[0-9A-Fa-f]{64}$') {
-	throw 'Set the machine ID, listener IP, and both 64-character SHA-256 certificate fingerprints before installing the agent.'
+	$agentCertificatePin -notmatch '^(?:[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$' -or
+	[System.Uri]::CheckHostName($agentSettings.CoordinatorCertificateDnsName) -ne [System.UriHostNameType]::Dns -or
+	[string]::IsNullOrWhiteSpace($agentSettings.CoordinatorCertificateIssuer)) {
+	throw 'Set the machine ID, listener IP, Agent certificate thumbprint, Coordinator DNS name, and Coordinator certificate issuer before installing the agent.'
 }
 $allowedAddresses = @($agentSettings.AllowedCoordinatorAddresses)
 if ($allowedAddresses.Count -eq 0) {

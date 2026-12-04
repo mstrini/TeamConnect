@@ -57,20 +57,21 @@ $agentDnsNames = @(
 & $script -Mode Issue `
 	-OutputDirectory 'C:\Secure\TeamConnectPreviewPki' `
 	-AgentMachineIds $machineIds `
-	-AgentDnsNames $agentDnsNames
+	-AgentDnsNames $agentDnsNames `
+	-CoordinatorDnsName 'coordinator01.contoso.example'
 ```
 
-The script prompts for a strong PFX password (at least 16 characters). It creates a five-year preview root CA in the issuing user's certificate store, one-year leaf certificates, and `certificate-config.json` containing SHA-256 fingerprints and the machine-to-certificate mapping. The issuing CA private key is non-exportable and stays on the admin workstation; generated leaf private keys are exported to password-protected PFX files and removed from its certificate store. Protect the workstation. If the CA key is lost, issue a new preview CA and replace the trusted root on all hosts. Do not commit the bundle, PFX files, passwords, or real configuration.
+The script prompts for a strong PFX password (at least 16 characters). It creates a five-year preview root CA in the issuing user's certificate store, one-year leaf certificates, and `certificate-config.json` containing the Coordinator certificate DNS name/issuer, SHA-256 fingerprints, and the machine-to-certificate mapping. Set `CoordinatorDnsName` when issuing so it matches the name configured on Agents. The issuing CA private key is non-exportable and stays on the admin workstation; generated leaf private keys are exported to password-protected PFX files and removed from its certificate store. Protect the workstation. If the CA key is lost, issue a new preview CA and replace the trusted root on all hosts. Do not commit the bundle, PFX files, passwords, or real configuration.
 
-`certificate-config.json` is not secret, but it contains the fingerprints that must match configuration exactly. Copy them as follows:
+`certificate-config.json` is not secret. For the preview certificates, copy the Coordinator DNS name and issuer into the identity settings and copy each Agent SHA-256 pin into both corresponding runtime configurations:
 
-- `CoordinatorClientCertificateSha256` → `AgentTransport.CoordinatorClientCertificateSha256` in the Coordinator's `coordinator.json`.
-- Each agent's `AgentCertificateSha256`, `AgentHost`, `AgentPort`, and `MachineId` → the matching entry in `Catalog.Folders[].Machines[]` (`AgentPort` is TCP 8467).
-- `CoordinatorClientCertificateSha256` → `Agent.CoordinatorCertificateSha256` on **every** Agent.
-- The matching Agent's `MachineId` and `AgentCertificateSha256` → `Agent.MachineId` and `Agent.AgentCertificateSha256` in that Agent's settings.
+- `CoordinatorClientCertificateDnsName` and `CoordinatorClientCertificateIssuer` → `AgentTransport:CoordinatorClientCertificateSubject` and `AgentTransport:CoordinatorClientCertificateIssuer` in `coordinator.json`. The Coordinator selects the newest currently valid certificate matching the subject and issuer, with a private key and Client Authentication EKU; it does not pin the Coordinator certificate thumbprint.
+- Each Agent's `AgentCertificateSha256`, `AgentHost`, `AgentPort`, and `MachineId` → its matching `Catalog.Folders[].Machines[]` entry (`AgentPort` is TCP 8467).
+- `CoordinatorClientCertificateDnsName` and `CoordinatorClientCertificateIssuer` → `Agent.CoordinatorCertificateDnsName` and `Agent.CoordinatorCertificateIssuer` on every Agent.
+- The matching Agent's `MachineId` and `AgentCertificateSha256` → `Agent.MachineId` and `Agent.AgentCertificateSha256` in that Agent's settings. For certificates supplied by IT, configure their 40-character Windows thumbprints using `AgentCertificateThumbprint` on the Agent and Coordinator instead.
 - `Agent.AllowedCoordinatorAddresses` → the Coordinator's actual source IP address(es) as seen by the Agent. Do not use a broad subnet unless it is explicitly required and approved.
 
-The fingerprint pins a leaf certificate; it does not replace CA-chain validation. Do not disable TLS validation. If a certificate is renewed, update the corresponding pins and restart/recycle the affected services as part of the same change window.
+The Agent certificate thumbprint pins its leaf certificate; the trusted CA chain and online revocation checks are validated independently. Coordinator certificate selection and Agent-side identity checks use the configured subject/SAN DNS name and issuer so Coordinator certificate renewal does not require updating a thumbprint. Do not disable TLS validation.
 
 ## 3. Install certificates on target hosts
 
@@ -123,7 +124,7 @@ In `coordinator.json`, configure the shared Coordinator client certificate finge
   "Host": "desktop01.contoso.example",
   "AgentHost": "desktop01.contoso.example",
   "AgentPort": 8467,
-  "AgentCertificateSha256": "64-CHARACTER-SHA256-FINGERPRINT",
+  "AgentCertificateThumbprint": "40-CHARACTER-WINDOWS-THUMBPRINT",
   "Port": 3389
 }
 ```

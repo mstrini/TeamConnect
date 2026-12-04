@@ -3,7 +3,8 @@
     "Directory": "logs"
   },
   "AgentTransport": {
-    "CoordinatorClientCertificateSha256": "REPLACE-WITH-64-CHAR-SHA256-FINGERPRINT"
+    "CoordinatorClientCertificateSubject": "REPLACE-WITH-COORDINATOR-CERTIFICATE-DNS-NAME",
+    "CoordinatorClientCertificateIssuer": "REPLACE-WITH-CA-COMMON-NAME"
   },
   "Catalog": {
     "Folders": [
@@ -20,7 +21,7 @@
             "Host": "build-desktop.example.invalid",
             "AgentHost": "build-desktop.example.invalid",
             "AgentPort": 8467,
-            "AgentCertificateSha256": "REPLACE-WITH-64-CHAR-SHA256-FINGERPRINT",
+            "AgentCertificateThumbprint": "REPLACE-WITH-40-CHAR-WINDOWS-THUMBPRINT",
             "Port": 3389,
             "Username": "",
             "GatewayHost": "",

@@ -18,6 +18,8 @@ param(
 
 	[string[]]$AgentDnsNames,
 
+	[string]$CoordinatorDnsName = 'teamconnect-coordinator.example.invalid',
+
 	[ValidateRange(30, 1825)]
 	[int]$ValidityDays = 365
 )
@@ -105,6 +107,9 @@ if ($Mode -eq 'Issue') {
 	if ($uniqueMachineIds.Count -ne $AgentMachineIds.Count) {
 		throw 'AgentMachineIds must be unique.'
 	}
+	if ([string]::IsNullOrWhiteSpace($CoordinatorDnsName) -or [System.Uri]::CheckHostName($CoordinatorDnsName) -ne [System.UriHostNameType]::Dns) {
+		throw "CoordinatorDnsName must be a DNS hostname present in the Coordinator certificate SAN: $CoordinatorDnsName"
+	}
 	foreach ($dnsName in $AgentDnsNames) {
 		if ([string]::IsNullOrWhiteSpace($dnsName) -or [System.Uri]::CheckHostName($dnsName) -ne [System.UriHostNameType]::Dns) {
 			throw "Agent DNS name must be a DNS hostname present in the Agent certificate SAN: $dnsName"
@@ -162,7 +167,8 @@ if ($Mode -eq 'Issue') {
 
 	$coordinatorCertificate = New-SelfSignedCertificate `
 		-Type Custom `
-		-Subject 'CN=TeamConnect Preview Coordinator Agent Client' `
+		-Subject "CN=$CoordinatorDnsName" `
+		-DnsName $CoordinatorDnsName `
 		-Signer $root `
 		-CertStoreLocation Cert:\CurrentUser\My `
 		-KeyAlgorithm RSA `
@@ -221,6 +227,8 @@ if ($Mode -eq 'Issue') {
 	$manifest = [pscustomobject]@{
 		Purpose = 'TeamConnect Preview mTLS certificates. Protect this bundle and distribute PFX files only to their target hosts.'
 		RootCertificateFile = [System.IO.Path]::GetFileName($rootPath)
+		CoordinatorClientCertificateDnsName = $CoordinatorDnsName
+		CoordinatorClientCertificateIssuer = $root.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $true)
 		CoordinatorClientCertificateSha256 = $coordinatorFingerprint
 		CoordinatorClientPfxFile = 'CoordinatorClient.pfx'
 		Agents = $agentEntries
@@ -228,7 +236,7 @@ if ($Mode -eq 'Issue') {
 	$manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'certificate-config.json') -Encoding UTF8
 	Write-Output "Created a restricted preview certificate bundle at: $OutputDirectory"
 	Write-Output "Coordinator client SHA-256: $coordinatorFingerprint"
-	Write-Output 'Copy the JSON fingerprints into the configuration files; never copy PFX files into the repository.'
+	Write-Output 'Copy the certificate identity settings and Agent pins from the JSON manifest into the configuration files; never copy PFX files into the repository.'
 	Write-Warning 'The non-exportable root CA private key remains in the Current User Personal certificate store on this issuing computer. Protect this computer; if the key is lost, issue a new preview CA and replace its trusted root on all hosts.'
 	exit 0
 }
