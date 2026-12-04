@@ -1,0 +1,150 @@
+using System.Security.Claims;
+using System.Security.Principal;
+using Microsoft.AspNetCore.Server.IISIntegration;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddJsonFile("coordinator.json", optional: false, reloadOnChange: true);
+builder.Services.AddAuthentication(IISDefaults.AuthenticationScheme);
+builder.Services.AddAuthorization();
+builder.Services.AddSingleton<CoordinatorAgentHeartbeatStore>();
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuration, CoordinatorAgentHeartbeatStore heartbeatStore) =>
+{
+    var catalog = configuration.GetSection("Catalog").Get<CoordinatorCatalogConfiguration>()
+        ?? new CoordinatorCatalogConfiguration();
+    var now = DateTimeOffset.UtcNow;
+    var visibleFolders = catalog.Folders
+        .Where(folder => IsAllowed(user, folder.AllowedGroupSids))
+        .Select(folder => new CoordinatorFolderResponse
+        {
+            Id = folder.Id,
+            Name = folder.Name,
+            Machines = folder.Machines.Select(machine =>
+            {
+                var heartbeat = heartbeatStore.GetLive(machine.Id, now);
+                var agentConfigured = !string.IsNullOrWhiteSpace(machine.AgentTokenSha256);
+                return new CoordinatorMachineResponse
+                {
+                    Id = machine.Id,
+                    Name = machine.Name,
+                    Host = machine.Host,
+                    Port = machine.Port,
+                    Username = machine.Username,
+                    GatewayHost = machine.GatewayHost,
+                    GatewayUsageMethod = machine.GatewayUsageMethod,
+                    RedirectClipboard = machine.RedirectClipboard,
+                    KeyboardHookMode = machine.KeyboardHookMode,
+                    Status = heartbeat?.Status ?? (agentConfigured ? "Offline" : IsValidStatus(machine.Status) ? machine.Status : "Unknown"),
+                    ConnectedUser = heartbeat?.ConnectedUser ?? (agentConfigured ? "" : machine.ConnectedUser),
+                    ClientName = heartbeat?.ClientName ?? (agentConfigured ? "" : machine.ClientName),
+                    ConnectedSince = heartbeat?.ConnectedSince ?? (agentConfigured ? null : machine.ConnectedSince),
+                    IdleSeconds = heartbeat?.IdleSeconds ?? (agentConfigured ? null : machine.IdleSeconds)
+                };
+            }).ToList()
+        })
+        .ToList();
+    return Results.Ok(new CoordinatorCatalogResponse { Folders = visibleFolders });
+}).RequireAuthorization();
+
+app.MapCoordinatorAgentEndpoints();
+app.Run();
+
+static bool IsAllowed(ClaimsPrincipal user, IEnumerable<string> allowedGroupSids)
+{
+    var configuredSids = allowedGroupSids
+        .Where(sid => !string.IsNullOrWhiteSpace(sid))
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    if (configuredSids.Count == 0)
+        return false;
+
+    if (user.Identity is WindowsIdentity windowsIdentity)
+    {
+        var principal = new WindowsPrincipal(windowsIdentity);
+        foreach (var sid in configuredSids)
+        {
+            try
+            {
+                if (principal.IsInRole(new SecurityIdentifier(sid)))
+                    return true;
+            }
+            catch (ArgumentException)
+            {
+                throw new InvalidOperationException($"Coordinator configuration contains an invalid group SID: '{sid}'.");
+            }
+        }
+        return false;
+    }
+
+    return user.Claims
+        .Where(claim => claim.Type == ClaimTypes.GroupSid || claim.Type == ClaimTypes.Role)
+        .Any(claim => configuredSids.Contains(claim.Value));
+}
+
+static bool IsValidStatus(string? status) => status is "Free" or "InUse" or "Reserved" or "Offline";
+
+public sealed class CoordinatorCatalogConfiguration
+{
+    public List<CoordinatorFolderConfiguration> Folders { get; set; } = [];
+}
+
+public sealed class CoordinatorFolderConfiguration
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public List<string> AllowedGroupSids { get; set; } = [];
+    public List<CoordinatorMachineConfiguration> Machines { get; set; } = [];
+}
+
+public sealed class CoordinatorMachineConfiguration
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Host { get; set; } = "";
+    public string AgentTokenSha256 { get; set; } = "";
+    public int Port { get; set; } = 3389;
+    public string Username { get; set; } = "";
+    public string GatewayHost { get; set; } = "";
+    public int GatewayUsageMethod { get; set; } = 2;
+    public bool RedirectClipboard { get; set; } = true;
+    public int KeyboardHookMode { get; set; } = 2;
+    public string Status { get; set; } = "Unknown";
+    public string ConnectedUser { get; set; } = "";
+    public string ClientName { get; set; } = "";
+    public DateTimeOffset? ConnectedSince { get; set; }
+    public long? IdleSeconds { get; set; }
+}
+
+public sealed class CoordinatorCatalogResponse
+{
+    public List<CoordinatorFolderResponse> Folders { get; set; } = [];
+}
+
+public sealed class CoordinatorFolderResponse
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public List<CoordinatorMachineResponse> Machines { get; set; } = [];
+}
+
+public sealed class CoordinatorMachineResponse
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Host { get; set; } = "";
+    public int Port { get; set; }
+    public string Username { get; set; } = "";
+    public string GatewayHost { get; set; } = "";
+    public int GatewayUsageMethod { get; set; }
+    public bool RedirectClipboard { get; set; }
+    public int KeyboardHookMode { get; set; }
+    public string Status { get; set; } = "Unknown";
+    public string ConnectedUser { get; set; } = "";
+    public string ClientName { get; set; } = "";
+    public DateTimeOffset? ConnectedSince { get; set; }
+    public long? IdleSeconds { get; set; }
+}

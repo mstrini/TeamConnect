@@ -1,0 +1,32 @@
+{
+  "Catalog": {
+    "Folders": [
+      {
+        "Id": "engineering",
+        "Name": "Engineering lab",
+        "AllowedGroupSids": [
+          "S-1-5-21-REPLACE-WITH-ACTUAL-AD-GROUP-SID"
+        ],
+        "Machines": [
+          {
+            "Id": "6b35a722-d53d-45e0-930e-67c4e60f6270",
+            "Name": "Build desktop",
+            "Host": "build-desktop.example.invalid",
+            "AgentTokenSha256": "",
+            "Port": 3389,
+            "Username": "",
+            "GatewayHost": "",
+            "GatewayUsageMethod": 2,
+            "RedirectClipboard": true,
+            "KeyboardHookMode": 2,
+            "Status": "Unknown",
+            "ConnectedUser": "",
+            "ClientName": "",
+            "ConnectedSince": null,
+            "IdleSeconds": null
+          }
+        ]
+      }
+    ]
+  }
+}

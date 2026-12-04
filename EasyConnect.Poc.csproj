@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -12,6 +12,10 @@
     <ApplicationIcon>Assets\EasyConnect.ico</ApplicationIcon>
     <COMReferenceWrapperTool>aximp</COMReferenceWrapperTool>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Coordinator\**\*.cs" />
+    <Compile Remove="Coordinator.Agent\**\*.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\EasyConnect.ico" />
     <Reference Include="MSTSCLib">

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace EasyConnect.Poc.Models;
 
 public sealed class RdpBookmark
@@ -13,6 +15,43 @@ public sealed class RdpBookmark
     public int GatewayUsageMethod { get; set; } = 2;
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 2;
+    [JsonIgnore]
+    public bool IsCoordinatorManaged { get; set; }
+    [JsonIgnore]
+    public string CoordinatorFolderName { get; set; } = "";
+    [JsonIgnore]
+    public string CoordinatorStatus { get; set; } = "Unknown";
+    [JsonIgnore]
+    public string CoordinatorConnectedUser { get; set; } = "";
+    [JsonIgnore]
+    public string CoordinatorClientName { get; set; } = "";
+    [JsonIgnore]
+    public DateTimeOffset? CoordinatorConnectedSince { get; set; }
+    [JsonIgnore]
+    public long? CoordinatorIdleSeconds { get; set; }
 
     public string Label => string.IsNullOrWhiteSpace(Name) ? Host : Name;
+    [JsonIgnore]
+    public string CoordinatorStatusLabel => CoordinatorStatus switch
+    {
+        "Free" => "Available",
+        "InUse" => "In use",
+        "Reserved" => "Reserved",
+        "Offline" => "Offline",
+        _ => "Status unknown"
+    };
+    [JsonIgnore]
+    public string CoordinatorConnectedDuration => CoordinatorConnectedSince is { } since
+        ? FormatDuration(DateTimeOffset.UtcNow - since)
+        : "";
+    [JsonIgnore]
+    public string CoordinatorIdleDuration => CoordinatorIdleSeconds is { } seconds
+        ? FormatDuration(TimeSpan.FromSeconds(Math.Max(0, seconds)))
+        : "";
+
+    private static string FormatDuration(TimeSpan duration) => duration.TotalDays >= 1
+        ? $"{(int)duration.TotalDays}d {duration.Hours}h"
+        : duration.TotalHours >= 1
+            ? $"{(int)duration.TotalHours}h {duration.Minutes}m"
+            : $"{Math.Max(0, duration.Minutes)}m";
 }

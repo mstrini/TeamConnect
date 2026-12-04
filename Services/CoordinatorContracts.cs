@@ -1,0 +1,36 @@
+namespace EasyConnect.Poc.Services;
+
+public sealed class CoordinatorCatalog
+{
+    public List<CoordinatorFolder> Folders { get; set; } = [];
+}
+
+public sealed class CoordinatorFolder
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public List<CoordinatorMachine> Machines { get; set; } = [];
+}
+
+public sealed class CoordinatorMachine
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Host { get; set; } = "";
+    public int Port { get; set; } = 3389;
+    public string Username { get; set; } = "";
+    public string GatewayHost { get; set; } = "";
+    public int GatewayUsageMethod { get; set; } = 2;
+    public bool RedirectClipboard { get; set; } = true;
+    public int KeyboardHookMode { get; set; } = 2;
+    public string Status { get; set; } = "Unknown";
+    public string ConnectedUser { get; set; } = "";
+    public string ClientName { get; set; } = "";
+    public DateTimeOffset? ConnectedSince { get; set; }
+    public long? IdleSeconds { get; set; }
+}
+
+public sealed class CoordinatorConnectionSettings
+{
+    public string BaseUrl { get; set; } = "";
+}

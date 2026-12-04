@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
@@ -29,9 +30,13 @@ namespace EasyConnect.Poc;
 public partial class MainWindow : Window
 {
     private const string AllFolders = "All folders";
+    private const string CoordinatorFolderPrefix = "coordinator:";
     private readonly ObservableCollection<SessionTab> _sessions = [];
     private readonly ObservableCollection<RdpBookmark> _bookmarks = [];
+    private readonly ObservableCollection<RdpBookmark> _coordinatorBookmarks = [];
+    private readonly ObservableCollection<RdpBookmark> _visibleBookmarks = [];
     private readonly ObservableCollection<string> _folders = [];
+    private readonly List<CoordinatorFolder> _coordinatorFolders = [];
     private string _selectedBookmarkFolder = AllFolders;
     private System.Windows.Point _bookmarkDragStart;
     private RdpBookmark? _draggedBookmark;
@@ -40,6 +45,11 @@ public partial class MainWindow : Window
     private readonly BookmarkStore _bookmarkStore = new();
     private readonly FolderStore _folderStore = new();
     private readonly WindowPlacementStore _windowPlacementStore = new();
+    private readonly CoordinatorSettingsStore _coordinatorSettingsStore = new();
+    private readonly CoordinatorClient _coordinatorClient = new();
+    private readonly DispatcherTimer _coordinatorRefreshTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    private string _coordinatorBaseUrl = "";
+    private bool _isRefreshingCoordinator;
     private readonly Dictionary<SessionTab, DispatcherTimer> _connectionWatchers = [];
     private ICollectionView? _bookmarkView;
     private bool _ready;
@@ -58,11 +68,12 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         SessionsTabs.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(TitleBar_MouseLeftButtonDown), true);
-        _bookmarkView = CollectionViewSource.GetDefaultView(_bookmarks);
+        _bookmarkView = CollectionViewSource.GetDefaultView(_visibleBookmarks);
         _bookmarkView.Filter = BookmarkMatchesFilter;
         _bookmarkView.SortDescriptions.Add(new SortDescription(nameof(RdpBookmark.Label), ListSortDirection.Ascending));
         _bookmarkView.SortDescriptions.Add(new SortDescription(nameof(RdpBookmark.Host), ListSortDirection.Ascending));
         BookmarkTiles.ItemsSource = _bookmarkView;
+        _coordinatorRefreshTimer.Tick += async (_, _) => await RefreshCoordinatorCatalogAsync();
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -99,9 +110,22 @@ public partial class MainWindow : Window
             EnsureFolderExists("Favorites");
             await SaveBookmarksAsync();
         }
+        try
+        {
+            _coordinatorBaseUrl = (await _coordinatorSettingsStore.LoadAsync()).BaseUrl.Trim();
+        }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException)
+        {
+            StatusText.Text = $"Could not load coordinator settings: {ex.Message}";
+        }
         RefreshFolderTree();
         UpdateBookmarkView();
         UpdateSummary();
+        if (_coordinatorBaseUrl.Length > 0)
+        {
+            await RefreshCoordinatorCatalogAsync();
+            _coordinatorRefreshTimer.Start();
+        }
     }
 
     private SessionTab AddSession(string title, int port)
@@ -795,7 +819,7 @@ public partial class MainWindow : Window
 
     private async void EditBookmark_Click(object sender, RoutedEventArgs e)
     {
-        if (GetBookmarkFromSender(sender) is not { } current) return;
+        if (GetBookmarkFromSender(sender) is not { IsCoordinatorManaged: false } current) return;
         var updated = PromptForBookmark(current);
         if (updated is null) return;
         var folderChanged = !string.Equals(current.Folder, updated.Folder, StringComparison.OrdinalIgnoreCase);
@@ -819,7 +843,7 @@ public partial class MainWindow : Window
 
     private async void DeleteBookmark_Click(object sender, RoutedEventArgs e)
     {
-        if (GetBookmarkFromSender(sender) is not { } selected) return;
+        if (GetBookmarkFromSender(sender) is not { IsCoordinatorManaged: false } selected) return;
         if (!ConfirmDeleteBookmark(selected)) return;
         _bookmarks.Remove(selected);
         RefreshFolderTree();
@@ -916,7 +940,11 @@ public partial class MainWindow : Window
         var host = new WpfTextBox { Text = existing?.Host ?? HostBox.Text };
         var username = new WpfTextBox { Text = existing?.Username ?? UsernameBox.Text };
         var port = new WpfTextBox { Text = (existing?.Port ?? 3389).ToString() };
-        var defaultFolder = !string.IsNullOrWhiteSpace(_selectedBookmarkFolder) && _selectedBookmarkFolder != AllFolders ? _selectedBookmarkFolder : "Favorites";
+        var defaultFolder = !string.IsNullOrWhiteSpace(_selectedBookmarkFolder)
+            && _selectedBookmarkFolder != AllFolders
+            && !_selectedBookmarkFolder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase)
+                ? _selectedBookmarkFolder
+                : "Favorites";
         var folder = new WpfComboBox { IsEditable = true, Text = existing?.Folder ?? defaultFolder, ItemsSource = _folders };
         var gateway = new WpfTextBox { Text = existing?.GatewayHost ?? "" };
         var gatewayUsage = new WpfComboBox();
@@ -1007,6 +1035,173 @@ public partial class MainWindow : Window
         return field;
     }
 
+    private async void CoordinatorSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Window
+        {
+            Title = "Connect to coordinator",
+            Owner = this,
+            Width = 560,
+            Height = 300,
+            MinWidth = 500,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Background = (WpfBrush)FindResource("PanelBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
+        };
+        var layout = new Grid { Margin = new Thickness(24) };
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var heading = new StackPanel();
+        heading.Children.Add(new TextBlock { Text = "Shared connection catalog", FontSize = 20, FontWeight = FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = "Sign-in uses your current Windows account. The coordinator controls which AD-managed folders you can see.", Foreground = (WpfBrush)FindResource("MutedBrush"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
+        layout.Children.Add(heading);
+        var url = new WpfTextBox { Text = _coordinatorBaseUrl, Height = 40, VerticalContentAlignment = VerticalAlignment.Center };
+        var urlField = CreateBookmarkField("Coordinator HTTPS URL", url);
+        Grid.SetRow(urlField, 1);
+        layout.Children.Add(urlField);
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
+        buttons.Children.Add(new WpfButton { Content = "Cancel", MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true });
+        var save = new WpfButton { Content = "Connect", MinWidth = 100, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
+        buttons.Children.Add(save);
+        Grid.SetRow(buttons, 2);
+        layout.Children.Add(buttons);
+        save.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
+        dialog.Content = layout;
+        dialog.Loaded += (_, _) => url.Focus();
+        if (dialog.ShowDialog() != true) return;
+
+        _coordinatorBaseUrl = url.Text.Trim();
+        try
+        {
+            await _coordinatorSettingsStore.SaveAsync(new CoordinatorConnectionSettings { BaseUrl = _coordinatorBaseUrl });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusText.Text = $"Could not save coordinator settings: {ex.Message}";
+            return;
+        }
+
+        if (_coordinatorBaseUrl.Length == 0)
+        {
+            _coordinatorRefreshTimer.Stop();
+            ClearCoordinatorCatalog();
+            StatusText.Text = "Disconnected from coordinator · shared desktops hidden";
+            return;
+        }
+        await RefreshCoordinatorCatalogAsync();
+        _coordinatorRefreshTimer.Start();
+    }
+
+    private async Task RefreshCoordinatorCatalogAsync()
+    {
+        if (_isRefreshingCoordinator || _coordinatorBaseUrl.Length == 0) return;
+        _isRefreshingCoordinator = true;
+        var requestedUrl = _coordinatorBaseUrl;
+        try
+        {
+            var catalog = await _coordinatorClient.GetCatalogAsync(requestedUrl);
+            if (!string.Equals(requestedUrl, _coordinatorBaseUrl, StringComparison.OrdinalIgnoreCase)) return;
+            var folders = new List<CoordinatorFolder>();
+            var bookmarks = new List<RdpBookmark>();
+            var folderIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var machineIds = new HashSet<Guid>();
+            foreach (var folder in catalog.Folders)
+            {
+                if (string.IsNullOrWhiteSpace(folder.Id) || string.IsNullOrWhiteSpace(folder.Name)
+                    || !folderIds.Add(folder.Id) || folder.Machines is null)
+                    throw new InvalidDataException("The coordinator returned an invalid or duplicate folder.");
+                folders.Add(folder);
+                foreach (var machine in folder.Machines)
+                {
+                    if (!Guid.TryParse(machine.Id, out var machineId)
+                        || !machineIds.Add(machineId)
+                        || string.IsNullOrWhiteSpace(machine.Host)
+                        || machine.Port is < 1 or > 65535
+                        || machine.IdleSeconds is < 0 or > 315360000)
+                        throw new InvalidDataException($"The coordinator returned an invalid or duplicate machine in folder '{folder.Name}'.");
+                    var status = machine.Status is "Free" or "InUse" or "Reserved" or "Offline" ? machine.Status : "Unknown";
+                    bookmarks.Add(new RdpBookmark
+                    {
+                        Id = machineId,
+                        Name = machine.Name,
+                        Host = machine.Host,
+                        Port = machine.Port,
+                        Username = machine.Username,
+                        Folder = CoordinatorFolderPrefix + folder.Id,
+                        GatewayHost = machine.GatewayHost,
+                        GatewayUsageMethod = Math.Clamp(machine.GatewayUsageMethod, 0, 3),
+                        RedirectClipboard = machine.RedirectClipboard,
+                        KeyboardHookMode = Math.Clamp(machine.KeyboardHookMode, 0, 2),
+                        IsCoordinatorManaged = true,
+                        CoordinatorFolderName = folder.Name,
+                        CoordinatorStatus = status,
+                        CoordinatorConnectedUser = machine.ConnectedUser,
+                        CoordinatorClientName = machine.ClientName,
+                        CoordinatorConnectedSince = machine.ConnectedSince,
+                        CoordinatorIdleSeconds = machine.IdleSeconds
+                    });
+                }
+            }
+
+            _coordinatorFolders.Clear();
+            _coordinatorFolders.AddRange(folders);
+            _coordinatorBookmarks.Clear();
+            foreach (var bookmark in bookmarks)
+                _coordinatorBookmarks.Add(bookmark);
+            RefreshFolderTree();
+            UpdateBookmarkView();
+            StatusText.Text = $"Coordinator connected · {bookmarks.Count} shared desktops · Windows: {Environment.UserDomainName}\\{Environment.UserName}";
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            if (string.Equals(requestedUrl, _coordinatorBaseUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                ClearCoordinatorCatalog();
+                StatusText.Text = ex.Message;
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            if (string.Equals(requestedUrl, _coordinatorBaseUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                ClearCoordinatorCatalog();
+                StatusText.Text = $"Coordinator unavailable; shared desktops hidden: {ex.Message}";
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            if (string.Equals(requestedUrl, _coordinatorBaseUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                ClearCoordinatorCatalog();
+                StatusText.Text = "Coordinator request timed out; shared desktops hidden.";
+            }
+        }
+        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            if (string.Equals(requestedUrl, _coordinatorBaseUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                ClearCoordinatorCatalog();
+                StatusText.Text = $"Coordinator catalog error; shared desktops hidden: {ex.Message}";
+            }
+        }
+        finally
+        {
+            _isRefreshingCoordinator = false;
+        }
+    }
+
+    private void ClearCoordinatorCatalog()
+    {
+        _coordinatorFolders.Clear();
+        _coordinatorBookmarks.Clear();
+        if (BookmarkFolders is not null)
+            RefreshFolderTree();
+        if (BookmarkTiles is not null)
+            UpdateBookmarkView();
+    }
+
     private void BookmarkSearch_TextChanged(object sender, TextChangedEventArgs e)
     {
         RefreshFolderTree();
@@ -1026,6 +1221,8 @@ public partial class MainWindow : Window
     {
         _bookmarkDragStart = e.GetPosition(BookmarkTiles);
         _draggedBookmark = FindBookmarkFromSource(e.OriginalSource as DependencyObject);
+        if (_draggedBookmark?.IsCoordinatorManaged == true)
+            _draggedBookmark = null;
     }
 
     private void BookmarkTiles_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
@@ -1050,7 +1247,10 @@ public partial class MainWindow : Window
 
     private void BookmarkTiles_DragOver(object sender, System.Windows.DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(typeof(RdpBookmark)))
+        if (!e.Data.GetDataPresent(typeof(RdpBookmark))
+            || e.Data.GetData(typeof(RdpBookmark)) is not RdpBookmark source
+            || source.IsCoordinatorManaged
+            || _selectedBookmarkFolder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase))
         {
             e.Effects = System.Windows.DragDropEffects.None;
             e.Handled = true;
@@ -1062,7 +1262,7 @@ public partial class MainWindow : Window
 
     private async void BookmarkTiles_Drop(object sender, System.Windows.DragEventArgs e)
     {
-        if (e.Data.GetData(typeof(RdpBookmark)) is not RdpBookmark source) return;
+        if (e.Data.GetData(typeof(RdpBookmark)) is not RdpBookmark source || source.IsCoordinatorManaged) return;
         var targetFolder = _selectedBookmarkFolder == AllFolders ? source.Folder : _selectedBookmarkFolder;
         await PlaceBookmarkAsync(source, targetFolder, e.KeyStates.HasFlag(DragDropKeyStates.ControlKey));
         e.Handled = true;
@@ -1073,8 +1273,10 @@ public partial class MainWindow : Window
     private async void BookmarkTile_Drop(object sender, System.Windows.DragEventArgs e)
     {
         if (e.Data.GetData(typeof(RdpBookmark)) is not RdpBookmark source
+            || source.IsCoordinatorManaged
             || sender is not FrameworkElement tile
-            || tile.DataContext is not RdpBookmark target)
+            || tile.DataContext is not RdpBookmark target
+            || target.IsCoordinatorManaged)
             return;
         await PlaceBookmarkAsync(source, target.Folder, e.KeyStates.HasFlag(DragDropKeyStates.ControlKey));
         e.Handled = true;
@@ -1083,7 +1285,12 @@ public partial class MainWindow : Window
     private void BookmarkFolders_PreviewDragOver(object sender, System.Windows.DragEventArgs e)
     {
         var folder = GetFolderFromSource(e.OriginalSource as DependencyObject);
-        if (!e.Data.GetDataPresent(typeof(RdpBookmark)) || folder is null || folder == AllFolders)
+        if (!e.Data.GetDataPresent(typeof(RdpBookmark))
+            || e.Data.GetData(typeof(RdpBookmark)) is not RdpBookmark source
+            || source.IsCoordinatorManaged
+            || folder is null
+            || folder == AllFolders
+            || folder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase))
         {
             e.Effects = System.Windows.DragDropEffects.None;
             e.Handled = true;
@@ -1095,10 +1302,10 @@ public partial class MainWindow : Window
 
     private async void BookmarkFolders_Drop(object sender, System.Windows.DragEventArgs e)
     {
-        if (e.Data.GetData(typeof(RdpBookmark)) is not RdpBookmark source)
+        if (e.Data.GetData(typeof(RdpBookmark)) is not RdpBookmark source || source.IsCoordinatorManaged)
             return;
         var folder = GetFolderFromSource(e.OriginalSource as DependencyObject);
-        if (folder is null || folder == AllFolders)
+        if (folder is null || folder == AllFolders || folder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase))
             return;
         await PlaceBookmarkAsync(source, folder, e.KeyStates.HasFlag(DragDropKeyStates.ControlKey));
         e.Handled = true;
@@ -1106,6 +1313,8 @@ public partial class MainWindow : Window
 
     private async Task PlaceBookmarkAsync(RdpBookmark source, string targetFolder, bool copy)
     {
+        if (source.IsCoordinatorManaged || targetFolder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase))
+            return;
         if (!copy && string.Equals(source.Folder, targetFolder, StringComparison.OrdinalIgnoreCase))
             return;
 
@@ -1173,7 +1382,19 @@ public partial class MainWindow : Window
         }
     }
 
-    private void UpdateBookmarkView() => _bookmarkView?.Refresh();
+    private void UpdateBookmarkView()
+    {
+        if (_bookmarkView is null) return;
+        var selected = BookmarkTiles.SelectedItem as RdpBookmark;
+        _visibleBookmarks.Clear();
+        foreach (var bookmark in _bookmarks)
+            _visibleBookmarks.Add(bookmark);
+        foreach (var bookmark in _coordinatorBookmarks)
+            _visibleBookmarks.Add(bookmark);
+        _bookmarkView.Refresh();
+        if (selected is not null)
+            BookmarkTiles.SelectedItem = _visibleBookmarks.FirstOrDefault(bookmark => bookmark.Id == selected.Id && bookmark.IsCoordinatorManaged == selected.IsCoordinatorManaged);
+    }
 
     private bool BookmarkMatchesFilter(object item)
     {
@@ -1191,7 +1412,8 @@ public partial class MainWindow : Window
         || bookmark.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
         || bookmark.Host.Contains(query, StringComparison.OrdinalIgnoreCase)
         || bookmark.Username.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || bookmark.Folder.Contains(query, StringComparison.OrdinalIgnoreCase);
+        || bookmark.Folder.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || bookmark.CoordinatorFolderName.Contains(query, StringComparison.OrdinalIgnoreCase);
 
     private void EnsureFolderExists(string? folder)
     {
@@ -1204,19 +1426,41 @@ public partial class MainWindow : Window
     {
         BookmarkFolders.Items.Clear();
         var query = BookmarkSearch?.Text.Trim() ?? "";
-        var matchingBookmarks = _bookmarks.Where(bookmark => MatchesBookmarkQuery(bookmark, query)).ToList();
-        var allFoldersItem = CreateFolderTreeItem(AllFolders, $"All folders", matchingBookmarks.Count);
+        var matchingBookmarks = _bookmarks.Concat(_coordinatorBookmarks)
+            .Where(bookmark => MatchesBookmarkQuery(bookmark, query))
+            .ToList();
+        var allFoldersItem = CreateFolderTreeItem(AllFolders, "All folders", matchingBookmarks.Count);
         BookmarkFolders.Items.Add(allFoldersItem);
+
+        var localBookmarks = matchingBookmarks.Where(bookmark => !bookmark.IsCoordinatorManaged).ToList();
         foreach (var folder in _folders.OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
         {
-            var count = matchingBookmarks.Count(bookmark => string.Equals(bookmark.Folder, folder, StringComparison.OrdinalIgnoreCase));
+            var count = localBookmarks.Count(bookmark => string.Equals(bookmark.Folder, folder, StringComparison.OrdinalIgnoreCase));
             if (query.Length > 0 && count == 0)
                 continue;
             BookmarkFolders.Items.Add(CreateFolderTreeItem(folder, folder, count));
         }
 
+        var sharedFolders = new TreeViewItem
+        {
+            Header = new TextBlock { Text = "Shared by coordinator", Foreground = new SolidColorBrush(WpfColor.FromRgb(143, 177, 255)), FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(5, 5, 0, 5) },
+            IsExpanded = true,
+            Tag = null
+        };
+        foreach (var folder in _coordinatorFolders.OrderBy(folder => folder.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var folderTag = CoordinatorFolderPrefix + folder.Id;
+            var count = matchingBookmarks.Count(bookmark => string.Equals(bookmark.Folder, folderTag, StringComparison.OrdinalIgnoreCase));
+            if (query.Length > 0 && count == 0)
+                continue;
+            sharedFolders.Items.Add(CreateFolderTreeItem(folderTag, folder.Name, count));
+        }
+        if (sharedFolders.Items.Count > 0)
+            BookmarkFolders.Items.Add(sharedFolders);
+
         var selectedItem = BookmarkFolders.Items
             .OfType<TreeViewItem>()
+            .SelectMany(item => item.Items.OfType<TreeViewItem>().Prepend(item))
             .FirstOrDefault(item => string.Equals(item.Tag as string, _selectedBookmarkFolder, StringComparison.OrdinalIgnoreCase));
         if (selectedItem is null)
         {
@@ -1228,6 +1472,7 @@ public partial class MainWindow : Window
 
     private static TreeViewItem CreateFolderTreeItem(string tag, string label, int count)
     {
+        var isCoordinatorFolder = tag.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase);
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1235,8 +1480,8 @@ public partial class MainWindow : Window
 
         var icon = new TextBlock
         {
-            Text = tag == AllFolders ? "▦" : "▰",
-            Foreground = new SolidColorBrush(tag == AllFolders ? WpfColor.FromRgb(143, 177, 255) : WpfColor.FromRgb(255, 202, 112)),
+            Text = tag == AllFolders ? "▦" : isCoordinatorFolder ? "◈" : "▰",
+            Foreground = new SolidColorBrush(tag == AllFolders || isCoordinatorFolder ? WpfColor.FromRgb(143, 177, 255) : WpfColor.FromRgb(255, 202, 112)),
             FontSize = 17,
             Margin = new Thickness(0, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Center
@@ -1265,7 +1510,7 @@ public partial class MainWindow : Window
         {
             Header = new Border { Padding = new Thickness(5, 3, 5, 3), Background = WpfBrushes.Transparent, Child = grid },
             Tag = tag,
-            AllowDrop = tag != AllFolders
+            AllowDrop = tag != AllFolders && !isCoordinatorFolder
         };
     }
 
@@ -1432,12 +1677,24 @@ public partial class MainWindow : Window
 
     private void BookmarkTile_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: RdpBookmark bookmark })
-            BookmarkTiles.SelectedItem = bookmark;
+        if (sender is not FrameworkElement { DataContext: RdpBookmark bookmark } tile)
+            return;
+        BookmarkTiles.SelectedItem = bookmark;
+        if (tile.ContextMenu is null) return;
+        foreach (var item in tile.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>())
+        {
+            if (item.Header?.ToString() is "Edit…" or "Delete")
+                item.IsEnabled = !bookmark.IsCoordinatorManaged;
+        }
     }
 
     private async Task ConnectBookmarkAsync(RdpBookmark bookmark)
     {
+        if (bookmark.IsCoordinatorManaged && !_coordinatorBookmarks.Any(current => current.Id == bookmark.Id))
+        {
+            StatusText.Text = "This shared desktop is no longer available from the coordinator.";
+            return;
+        }
         SessionsTabs.SelectedItem = ConnectionsTab;
         _selectedBookmarkFolder = bookmark.Folder;
         RefreshFolderTree();
@@ -1493,6 +1750,8 @@ public partial class MainWindow : Window
         {
             StatusText.Text = $"Could not save window placement: {ex.Message}";
         }
+        _coordinatorRefreshTimer.Stop();
+        _coordinatorClient.Dispose();
         foreach (var tab in _sessions.ToArray()) CloseSessionContent(tab);
         Close();
     }
