@@ -60,7 +60,7 @@ public sealed class CoordinatorAgentConnectionWorker(
                 client.NoDelay = true;
 
                 await using var tls = new SslStream(client.GetStream(), leaveInnerStreamOpen: false,
-                    (_, certificate, chain, errors) => IsPinnedServerCertificate(certificate, errors, machine.AgentCertificateSha256));
+                    (_, certificate, chain, errors) => ValidateAgentCertificate(certificate, chain, errors, machine, agentHost));
                 using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(15));
                 await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
@@ -179,10 +179,41 @@ public sealed class CoordinatorAgentConnectionWorker(
         return certificate;
     }
 
-    private static bool IsPinnedServerCertificate(X509Certificate? certificate, SslPolicyErrors errors, string fingerprint) =>
-        certificate is not null
-        && errors == SslPolicyErrors.None
-        && string.Equals(NormalizeFingerprint(certificate.GetCertHashString(HashAlgorithmName.SHA256)), NormalizeFingerprint(fingerprint), StringComparison.OrdinalIgnoreCase);
+    private bool ValidateAgentCertificate(
+        X509Certificate? certificate,
+        X509Chain? chain,
+        SslPolicyErrors errors,
+        CoordinatorMachineConfiguration machine,
+        string agentHost)
+    {
+        var presentedFingerprint = certificate?.GetCertHashString(HashAlgorithmName.SHA256) ?? "(none)";
+        var expectedFingerprint = NormalizeFingerprint(machine.AgentCertificateSha256);
+        var fingerprintMatches = certificate is not null
+            && string.Equals(NormalizeFingerprint(presentedFingerprint), expectedFingerprint, StringComparison.OrdinalIgnoreCase);
+        if (certificate is null || errors != SslPolicyErrors.None || !fingerprintMatches)
+        {
+            var chainStatuses = chain is null
+                ? "unavailable"
+                : string.Join(", ", chain.ChainStatus.Select(status => status.Status).Distinct());
+            if (string.IsNullOrEmpty(chainStatuses))
+                chainStatuses = "none";
+
+            logger.LogWarning(
+                "Rejected TLS certificate from agent {MachineId} at {AgentHost}:{AgentPort}. Subject {CertificateSubject}; policy errors {PolicyErrors}; chain statuses {ChainStatuses}; presented SHA-256 {PresentedFingerprint}; configured SHA-256 {ExpectedFingerprint}; fingerprint matches: {FingerprintMatches}.",
+                machine.Id,
+                agentHost,
+                machine.AgentPort,
+                certificate?.Subject ?? "(none)",
+                errors,
+                chainStatuses,
+                presentedFingerprint,
+                expectedFingerprint,
+                fingerprintMatches);
+            return false;
+        }
+
+        return true;
+    }
 
     private static string NormalizeFingerprint(string? fingerprint) =>
         new((fingerprint ?? "").Where(Uri.IsHexDigit).ToArray());
