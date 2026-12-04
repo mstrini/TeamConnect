@@ -15,6 +15,7 @@ $source = (Resolve-Path $PublishedDirectory).Path
 $executable = Join-Path $source 'TeamConnect.Coordinator.Agent.exe'
 $configDirectory = Join-Path $env:ProgramData 'TeamConnect\Agent'
 $configPath = Join-Path $configDirectory 'appsettings.json'
+$installDirectory = Join-Path $env:ProgramFiles 'TeamConnect\CoordinatorAgent'
 if (-not (Test-Path $executable)) {
 	throw "Published agent executable not found: $executable"
 }
@@ -28,7 +29,8 @@ if (-not (Test-Path $configPath)) {
 	throw "Created a new configuration template at $configPath. Configure the machine ID, certificates, and coordinator IP, then rerun this installer. The legacy EasyConnect configuration was left untouched."
 }
 
-$agentSettings = (Get-Content -Path $configPath -Raw | ConvertFrom-Json).Agent
+$configuration = Get-Content -Path $configPath -Raw | ConvertFrom-Json
+$agentSettings = $configuration.Agent
 if ($null -eq $agentSettings -or $agentSettings.ListenPort -lt 1 -or $agentSettings.ListenPort -gt 65535) {
 	throw 'Agent ListenPort must be configured between 1 and 65535.'
 }
@@ -55,6 +57,23 @@ if ($LASTEXITCODE -ne 0) {
 	throw 'Could not restrict the agent configuration file permissions.'
 }
 
+$configuredLogDirectory = [string]$configuration.FileLogging.Directory
+if ([string]::IsNullOrWhiteSpace($configuredLogDirectory)) {
+	$logDirectory = Join-Path $configDirectory 'logs'
+} else {
+	$expandedLogDirectory = [Environment]::ExpandEnvironmentVariables($configuredLogDirectory)
+	$logDirectory = if ([System.IO.Path]::IsPathRooted($expandedLogDirectory)) {
+		$expandedLogDirectory
+	} else {
+		Join-Path $installDirectory $expandedLogDirectory
+	}
+}
+New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
+& icacls.exe $logDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
+if ($LASTEXITCODE -ne 0) {
+	throw 'Could not restrict the agent log directory permissions.'
+}
+
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 $legacyService = Get-Service -Name $legacyServiceName -ErrorAction SilentlyContinue
 if ($null -ne $service) {
@@ -64,7 +83,6 @@ if ($null -ne $legacyService) {
 	Stop-Service -Name $legacyServiceName -Force -ErrorAction SilentlyContinue
 }
 
-$installDirectory = Join-Path $env:ProgramFiles 'TeamConnect\CoordinatorAgent'
 New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
 Copy-Item -Path (Join-Path $source '*') -Destination $installDirectory -Recurse -Force
 $servicePath = Join-Path $installDirectory 'TeamConnect.Coordinator.Agent.exe'

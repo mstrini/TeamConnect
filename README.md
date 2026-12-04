@@ -36,6 +36,8 @@ Restrict TCP 8467 at network firewalls to the Coordinator's fixed address(es). T
 5. The API writes structured logs to `logs` beside the published executable by default. Create that directory and grant the IIS application-pool identity Modify permission before starting the site, or set `FileLogging:Directory` in `coordinator.json` to a dedicated log directory and grant permission there. Logs include HTTP request summaries and Coordinator/Agent connection events; rotation retains at most 10 files of up to 10 MB each. Protect the logs as operational data.
 6. Keep the Coordinator server's HTTPS certificate for client-to-IIS access separate from the mTLS Agent certificates described below.
 
+If the Coordinator log reports `RevocationStatusUnknown` while the certificate fingerprint matches, allow the Coordinator server to reach the issuing CA's CRL/OCSP distribution endpoints over the network. Keep online revocation checking enabled; do not work around the error by disabling certificate validation.
+
 ## 2. Create preview mTLS certificates
 
 For production, use the organization's AD CS/PKI. Issue a unique Agent certificate per host with **Server Authentication** EKU and a DNS SAN matching that host's `AgentHost`, plus a Coordinator certificate with **Client Authentication** EKU. Trust the issuing CA on the Coordinator and Agent hosts, allow revocation checks to reach the CA, and protect private keys. The included script creates a private, self-signed **preview/test CA** and these leaf certificates; it is not a replacement for corporate PKI.
@@ -107,7 +109,7 @@ Extract the Agent package to a local directory, open an elevated PowerShell sess
 .\Install-AgentService.ps1 -PublishedDirectory 'C:\Install\TeamConnectAgent'
 ```
 
-The installer validates the configuration, installs/updates the Windows service, and creates the scoped inbound Windows Firewall rule. If no TeamConnect configuration exists, it copies the example template and stops instead of copying legacy bearer-token credentials; configure the new certificate settings and run it again. The old EasyConnect configuration remains untouched.
+The installer validates the configuration, installs/updates the Windows service, creates the scoped inbound Windows Firewall rule, and prepares a restricted log directory. The Agent writes rotating structured logs under `%ProgramData%\TeamConnect\Agent\logs` by default (up to 10 files, 10 MB each); the location can be changed through `FileLogging:Directory`. If no TeamConnect configuration exists, the installer copies the example template and stops instead of copying legacy bearer-token credentials; configure the new certificate settings and run it again. The old EasyConnect configuration remains untouched.
 
 On network firewalls, allow Coordinator → Agent TCP 8467. No Agent → Coordinator firewall rule is needed. The Coordinator process must be able to reach every configured Agent and the certificate revocation endpoints. Recycle the Coordinator IIS application pool after changing `coordinator.json`; restart the Agent service after changing its settings.
 
@@ -128,7 +130,7 @@ In `coordinator.json`, configure the shared Coordinator client certificate finge
 
 `Host`/`Port` describe the RDP target. `AgentHost`/`AgentPort` independently describe the Agent listener. Remove `AgentTokenSha256`; the HTTP bearer-token heartbeat endpoint has been removed. Recycle the IIS application pool to make the background worker reload the agent connection configuration.
 
-Check the Coordinator application log for a mutually authenticated connection and incoming heartbeat. Check the Agent Windows service log for its listener and authenticated connection. The catalog should show the configured machine Offline before the first heartbeat, then report its session status. Confirm it becomes Offline after stopping the Agent service. The Coordinator retries unreachable Agents with backoff; heartbeat state is in memory and is rebuilt after the Coordinator restarts.
+Check the Coordinator application log for a mutually authenticated connection and incoming heartbeat. Check `%ProgramData%\TeamConnect\Agent\logs` on the Agent for its listener, authenticated connections, and certificate-validation details. The catalog should show the configured machine Offline before the first heartbeat, then report its session status. Confirm it becomes Offline after stopping the Agent service. The Coordinator retries unreachable Agents with backoff; heartbeat state is in memory and is rebuilt after the Coordinator restarts.
 
 ## 6. Install the WPF client
 

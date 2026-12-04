@@ -89,16 +89,20 @@ function Export-ProtectedPfx {
 }
 
 if ($Mode -eq 'Issue') {
+	$AgentMachineIds = @($AgentMachineIds)
+	$AgentDnsNames = @($AgentDnsNames)
 	if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 		throw 'Specify OutputDirectory for the protected certificate bundle.'
 	}
 	if ($AgentMachineIds.Count -eq 0 -or $AgentMachineIds.Count -ne $AgentDnsNames.Count) {
 		throw 'Provide equally sized, non-empty AgentMachineIds and AgentDnsNames arrays.'
 	}
-	if (($AgentMachineIds | Where-Object { [string]::IsNullOrWhiteSpace($_) -or $_.Length -gt 100 }).Count -gt 0) {
+	$invalidMachineIds = @($AgentMachineIds | Where-Object { [string]::IsNullOrWhiteSpace($_) -or $_.Length -gt 100 })
+	if ($invalidMachineIds.Count -gt 0) {
 		throw 'Every agent machine ID must contain between 1 and 100 characters.'
 	}
-	if (($AgentMachineIds | Select-Object -Unique).Count -ne $AgentMachineIds.Count) {
+	$uniqueMachineIds = @($AgentMachineIds | Select-Object -Unique)
+	if ($uniqueMachineIds.Count -ne $AgentMachineIds.Count) {
 		throw 'AgentMachineIds must be unique.'
 	}
 	foreach ($dnsName in $AgentDnsNames) {
@@ -106,7 +110,9 @@ if ($Mode -eq 'Issue') {
 			throw "Agent DNS name must be a DNS hostname present in the Agent certificate SAN: $dnsName"
 		}
 	}
-	if (($AgentDnsNames | ForEach-Object { $_.TrimEnd('.').ToLowerInvariant() } | Select-Object -Unique).Count -ne $AgentDnsNames.Count) {
+	$normalizedAgentDnsNames = @($AgentDnsNames | ForEach-Object { $_.TrimEnd('.').ToLowerInvariant() })
+	$uniqueAgentDnsNames = @($normalizedAgentDnsNames | Select-Object -Unique)
+	if ($uniqueAgentDnsNames.Count -ne $AgentDnsNames.Count) {
 		throw 'AgentDnsNames must be unique.'
 	}
 	if (Test-Path -LiteralPath $OutputDirectory) {

@@ -61,8 +61,8 @@ public sealed class AgentStatusServer(
                 ClientCertificateRequired = true,
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                 CertificateRevocationCheckMode = X509RevocationMode.Online,
-                RemoteCertificateValidationCallback = (_, certificate, _, errors) =>
-                    errors == SslPolicyErrors.None && IsPinnedCertificate(certificate, _coordinatorCertificate)
+                RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
+                    ValidateCoordinatorCertificate(certificate, chain, errors, remoteEndPoint)
             }, handshakeTimeout.Token);
 
             logger.LogInformation("Mutually authenticated coordinator connection established from {RemoteEndPoint}.", remoteEndPoint);
@@ -167,9 +167,38 @@ public sealed class AgentStatusServer(
             throw new InvalidOperationException($"The configured {usage} certificate is missing the required EKU {requiredOid}.");
     }
 
-    private static bool IsPinnedCertificate(X509Certificate? certificate, X509Certificate2 expected) =>
-        certificate is not null
-        && string.Equals(NormalizeFingerprint(certificate.GetCertHashString(HashAlgorithmName.SHA256)), NormalizeFingerprint(expected.GetCertHashString(HashAlgorithmName.SHA256)), StringComparison.OrdinalIgnoreCase);
+    private bool ValidateCoordinatorCertificate(
+        X509Certificate? certificate,
+        X509Chain? chain,
+        SslPolicyErrors errors,
+        IPEndPoint remoteEndPoint)
+    {
+        var presentedFingerprint = certificate?.GetCertHashString(HashAlgorithmName.SHA256) ?? "(none)";
+        var expectedFingerprint = NormalizeFingerprint(_coordinatorCertificate.GetCertHashString(HashAlgorithmName.SHA256));
+        var fingerprintMatches = certificate is not null
+            && string.Equals(NormalizeFingerprint(presentedFingerprint), expectedFingerprint, StringComparison.OrdinalIgnoreCase);
+        if (certificate is null || errors != SslPolicyErrors.None || !fingerprintMatches)
+        {
+            var chainStatuses = chain is null
+                ? "unavailable"
+                : string.Join(", ", chain.ChainStatus.Select(status => status.Status).Distinct());
+            if (string.IsNullOrEmpty(chainStatuses))
+                chainStatuses = "none";
+
+            logger.LogWarning(
+                "Rejected TLS certificate from coordinator at {RemoteEndPoint}. Subject {CertificateSubject}; policy errors {PolicyErrors}; chain statuses {ChainStatuses}; presented SHA-256 {PresentedFingerprint}; configured SHA-256 {ExpectedFingerprint}; fingerprint matches: {FingerprintMatches}.",
+                remoteEndPoint,
+                certificate?.Subject ?? "(none)",
+                errors,
+                chainStatuses,
+                presentedFingerprint,
+                expectedFingerprint,
+                fingerprintMatches);
+            return false;
+        }
+
+        return true;
+    }
 
     private static string NormalizeFingerprint(string? fingerprint) =>
         new((fingerprint ?? "").Where(Uri.IsHexDigit).ToArray());

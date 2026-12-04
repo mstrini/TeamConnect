@@ -104,10 +104,12 @@ public partial class MainWindow : Window
 
         _ready = true;
         SessionsTabs.SelectedItem = ConnectionsTab;
-        if (_bookmarks.Count == 0)
+        var obsoleteTestBookmark = _bookmarks.FirstOrDefault(bookmark =>
+            bookmark.Host.Equals("desktop-shoccll", StringComparison.OrdinalIgnoreCase)
+            && bookmark.Name.Equals("Office desktop", StringComparison.OrdinalIgnoreCase));
+        if (obsoleteTestBookmark is not null)
         {
-            _bookmarks.Add(new RdpBookmark { Name = "Office desktop", Host = "desktop-shoccll", Folder = "Favorites" });
-            EnsureFolderExists("Favorites");
+            _bookmarks.Remove(obsoleteTestBookmark);
             await SaveBookmarksAsync();
         }
         try
@@ -365,7 +367,7 @@ public partial class MainWindow : Window
         var bookmark = new RdpBookmark
         {
             Host = tab.Host,
-            Name = tab.Host.Equals("desktop-shoccll", StringComparison.OrdinalIgnoreCase) ? "Office desktop" : tab.Host,
+            Name = tab.Host,
             Username = tab.Username,
             Folder = "Favorites",
             GatewayHost = tab.GatewayHost,
