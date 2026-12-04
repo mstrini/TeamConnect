@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:dragablz="clr-namespace:Dragablz;assembly=Dragablz"
         Title="TeamConnect" Height="790" Width="1240" MinHeight="620" MinWidth="980"
         WindowStyle="None" ResizeMode="CanResize" Background="{DynamicResource WindowBrush}" Foreground="{DynamicResource TextBrush}"
         WindowStartupLocation="CenterScreen" Icon="Assets/TeamConnect.ico" Loaded="Window_Loaded" Closing="Window_Closing" StateChanged="Window_StateChanged" SourceInitialized="Window_SourceInitialized" PreviewKeyDown="Window_PreviewKeyDown">
@@ -110,28 +111,91 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="InvisibleTabDragThumbStyle" TargetType="{x:Type Thumb}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Thumb}"><Grid Background="{TemplateBinding Background}"/></ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SessionTabDragThumbStyle" TargetType="{x:Type Thumb}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Thumb}">
+                        <Grid Background="{TemplateBinding Background}">
+                            <ContentPresenter Content="{TemplateBinding Tag}" VerticalAlignment="Center"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="40" ResizeBorderThickness="8" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />
+        <shell:WindowChrome CaptionHeight="34" ResizeBorderThickness="8" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
     <Grid x:Name="MainLayout">
-        <Grid.RowDefinitions><RowDefinition Height="40"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <Border x:Name="WindowChromeArea" Grid.Row="0" Background="{DynamicResource TitleBarBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="8,3" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+        <Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <Border x:Name="WindowChromeArea" Grid.Row="0" Background="{DynamicResource TitleBarBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="6,0" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True">
                     <Button Content="—" Padding="11,3" Margin="2,0" ToolTip="Minimize" Click="Minimize_Click" Background="Transparent" BorderThickness="0" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                     <Button x:Name="MaximizeButton" Content="□" Padding="10,3" Margin="2,0" ToolTip="Maximize" Click="Maximize_Click" Background="Transparent" BorderThickness="0" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                     <Button Content="×" Padding="11,3" Margin="2,0" ToolTip="Close" Click="CloseWindow_Click" Background="Transparent" BorderThickness="0" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                 </StackPanel>
-                <Button DockPanel.Dock="Right" Content="＋" Padding="10,3" Margin="4,0,6,0" ToolTip="New connection" Click="NewSession_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                <Button x:Name="NewConnectionButton" DockPanel.Dock="Right" Content="＋" Padding="10,3" Margin="4,0,6,0" ToolTip="New connection" Click="NewSession_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                 <TextBlock x:Name="ConnectionSummary" DockPanel.Dock="Right" Text="0 sessions" Foreground="{DynamicResource MutedBrush}" FontSize="10" VerticalAlignment="Center" Margin="6,0,8,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown"/>
-                <Border DockPanel.Dock="Left" Width="28" Height="26" CornerRadius="7" Background="Transparent" Margin="0,0,7,0" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" shell:WindowChrome.IsHitTestVisibleInChrome="True"><Image Source="/TeamConnect;component/Assets/TeamConnect.ico" Width="24" Height="24" Stretch="Uniform"/></Border>
-                <TabControl x:Name="SessionsTabs" Background="Transparent" BorderThickness="0" SelectionChanged="SessionsTabs_SelectionChanged" PreviewMouseDown="SessionsTabs_PreviewMouseDown" VerticalAlignment="Stretch" shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                    <TabControl.ItemContainerStyle>
-                        <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}"><Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/><Setter Property="Padding" Value="8,3"/><Setter Property="Margin" Value="1,0,1,0"/><Setter Property="MinWidth" Value="92"/><Setter Property="MaxWidth" Value="180"/></Style>
-                    </TabControl.ItemContainerStyle>
-                    <TabControl.ContentTemplate><DataTemplate><Grid /></DataTemplate></TabControl.ContentTemplate>
-                    <TabItem x:Name="ConnectionsTab" Header="Connections">
+                <Border DockPanel.Dock="Left" Width="24" Height="24" CornerRadius="6" Background="Transparent" Margin="0,0,4,0" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" shell:WindowChrome.IsHitTestVisibleInChrome="True"><Image Source="/TeamConnect;component/Assets/TeamConnect.ico" Width="20" Height="20" Stretch="Uniform"/></Border>
+                <dragablz:TabablzControl x:Name="SessionsTabs" Background="Transparent" BorderThickness="0" SelectionChanged="SessionsTabs_SelectionChanged" PreviewMouseDown="SessionsTabs_PreviewMouseDown" VerticalAlignment="Stretch" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <dragablz:TabablzControl.InterTabController>
+                        <dragablz:InterTabController Partition="TeamConnect.Sessions" MoveWindowWithSolitaryTabs="True" />
+                    </dragablz:TabablzControl.InterTabController>
+                    <dragablz:TabablzControl.ItemContainerStyle>
+                        <Style TargetType="dragablz:DragablzItem" BasedOn="{StaticResource {x:Type dragablz:DragablzItem}}">
+                            <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+                            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+                            <Setter Property="Padding" Value="8,0"/>
+                            <Setter Property="Margin" Value="1,0,1,0"/>
+                            <Setter Property="Height" Value="32"/>
+                            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+                            <Setter Property="MinWidth" Value="92"/>
+                            <Setter Property="MaxWidth" Value="180"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="dragablz:DragablzItem">
+                                        <Grid Margin="{TemplateBinding Margin}" SnapsToDevicePixels="True">
+                                            <Border x:Name="TabHeaderBorder" Background="Transparent" CornerRadius="8,8,0,0" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="{TemplateBinding Padding}" VerticalAlignment="Stretch">
+                                                <ContentPresenter x:Name="HeaderContent" Content="{TemplateBinding Content}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                                            </Border>
+                                            <Thumb x:Name="PART_Thumb" Style="{StaticResource InvisibleTabDragThumbStyle}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                                        </Grid>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="dragablz:TabablzControl.IsWrappingTabItem" Value="True">
+                                                <Setter TargetName="HeaderContent" Property="Content" Value="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=DataContext.Header}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="TabHeaderBorder" Property="Background" Value="{DynamicResource TabSelectedBrush}"/>
+                                                <Setter TargetName="TabHeaderBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                                <Setter TargetName="TabHeaderBorder" Property="BorderThickness" Value="0,0,0,3"/>
+                                                <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabHeaderBorder" Property="Background" Value="{DynamicResource TabHoverBrush}"/></Trigger>
+                                            <Trigger Property="IsDragging" Value="True"><Setter Property="Opacity" Value="0.95"/></Trigger>
+                                            <Trigger Property="IsSiblingDragging" Value="True"><Setter Property="Opacity" Value="0.5"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </dragablz:TabablzControl.ItemContainerStyle>
+                    <dragablz:TabablzControl.ContentTemplate><DataTemplate><Grid /></DataTemplate></dragablz:TabablzControl.ContentTemplate>
+                    <TabItem x:Name="ConnectionsTab">
+                        <TabItem.Header>
+                            <TextBlock Text="Connections" VerticalAlignment="Center" />
+                        </TabItem.Header>
                         <Grid Margin="20,18,20,16">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="360"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <Border Grid.Column="0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="12" Padding="16">
@@ -179,7 +243,7 @@
                             </Border>
                         </Grid>
                     </TabItem>
-                </TabControl>
+                </dragablz:TabablzControl>
             </DockPanel>
         </Border>
         <ContentPresenter x:Name="SessionContentPresenter" Grid.Row="1" Margin="0" Content="{Binding SelectedItem.Content, ElementName=SessionsTabs}" />

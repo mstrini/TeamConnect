@@ -14,4 +14,5 @@ public sealed class SessionTab
     public bool IsConnected { get; set; }
     public bool IsConnecting { get; set; }
     public int Port { get; set; } = 3389;
+    internal MainWindow OwnerWindow { get; set; } = null!;
 }

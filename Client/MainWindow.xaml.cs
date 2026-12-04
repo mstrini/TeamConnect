@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.IO;
 using System.Net.Http;
@@ -12,6 +13,7 @@ using System.Windows.Threading;
 using System.Windows.Media;
 using System.Windows.Data;
 using System.Windows.Forms.Integration;
+using Dragablz;
 using TeamConnect.Client.Models;
 using TeamConnect.Client.Services;
 using Forms = System.Windows.Forms;
@@ -28,10 +30,13 @@ using WpfCheckBox = System.Windows.Controls.CheckBox;
 
 namespace TeamConnect.Client;
 
-public partial class MainWindow : Window
+public partial class MainWindow : Window, IInterTabClient
 {
     private const string AllFolders = "All folders";
     private const string CoordinatorFolderPrefix = "coordinator:";
+    private static readonly List<MainWindow> OpenWindows = [];
+    private static MainWindow? _mainWindow;
+    private readonly bool _isDetachedWindow;
     private readonly ObservableCollection<SessionTab> _sessions = [];
     private readonly ObservableCollection<RdpBookmark> _bookmarks = [];
     private readonly ObservableCollection<RdpBookmark> _coordinatorBookmarks = [];
@@ -65,9 +70,19 @@ public partial class MainWindow : Window
     private double _fullScreenRestoreCaptionHeight;
     private Thickness _fullScreenRestoreResizeBorder;
 
-    public MainWindow()
+    public MainWindow() : this(false)
     {
+    }
+
+    private MainWindow(bool isDetachedWindow)
+    {
+        _isDetachedWindow = isDetachedWindow;
         InitializeComponent();
+        SessionsTabs.FixedHeaderCount = isDetachedWindow ? 0 : 1;
+        if (isDetachedWindow)
+            SessionsTabs.Items.Remove(ConnectionsTab);
+        SessionsTabs.InterTabController.InterTabClient = this;
+        ((INotifyCollectionChanged)SessionsTabs.Items).CollectionChanged += SessionsTabs_ItemsChanged;
         SessionsTabs.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(TitleBar_MouseLeftButtonDown), true);
         _bookmarkView = CollectionViewSource.GetDefaultView(_visibleBookmarks);
         _bookmarkView.Filter = BookmarkMatchesFilter;
@@ -75,10 +90,19 @@ public partial class MainWindow : Window
         _bookmarkView.SortDescriptions.Add(new SortDescription(nameof(RdpBookmark.Host), ListSortDirection.Ascending));
         BookmarkTiles.ItemsSource = _bookmarkView;
         _coordinatorRefreshTimer.Tick += async (_, _) => await RefreshCoordinatorCatalogAsync();
+        OpenWindows.Add(this);
+        if (!isDetachedWindow)
+            _mainWindow = this;
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        if (_isDetachedWindow)
+        {
+            _ready = true;
+            return;
+        }
+
         try
         {
             RestoreWindowPlacement(await _windowPlacementStore.LoadAsync());
@@ -133,8 +157,8 @@ public partial class MainWindow : Window
 
     private SessionTab AddSession(string title, int port)
     {
-        var tab = new SessionTab { Title = title, Port = port };
-        var header = new DockPanel { LastChildFill = false };
+        var tab = new SessionTab { Title = title, Port = port, OwnerWindow = this };
+        var headerContent = new DockPanel { LastChildFill = false };
         var closeButton = new WpfButton
         {
             Content = "×",
@@ -148,13 +172,30 @@ public partial class MainWindow : Window
             FontSize = 13
         };
         System.Windows.Automation.AutomationProperties.SetName(closeButton, $"Close {title} session");
-        closeButton.Click += CloseSession_Click;
+        closeButton.Click += (_, _) => tab.OwnerWindow.RemoveSession(tab);
         var indicator = new TextBlock { Text = "●", FontSize = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
         indicator.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
         _sessionIndicators.Add(tab, indicator);
-        header.Children.Add(indicator);
-        header.Children.Add(new TextBlock { Text = title, MaxWidth = 105, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
-        DockPanel.SetDock(closeButton, Dock.Right);
+        headerContent.Children.Add(indicator);
+        var titleText = new TextBlock { Text = title, MaxWidth = 105, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
+        titleText.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding(nameof(System.Windows.Controls.Control.Foreground))
+        {
+            RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(DragablzItem), 1)
+        });
+        headerContent.Children.Add(titleText);
+        var dragThumb = new Thumb
+        {
+            Tag = headerContent,
+            Style = (Style)FindResource("SessionTabDragThumbStyle"),
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        DragablzItem.SetIsCustomThumb(dragThumb, true);
+
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(dragThumb);
+        Grid.SetColumn(closeButton, 1);
         header.Children.Add(closeButton);
 
         var tabItem = new TabItem { Header = header, Tag = tab };
@@ -164,12 +205,12 @@ public partial class MainWindow : Window
         header.ContextMenu = tabContextMenu;
         header.ContextMenuOpening += (_, _) =>
         {
-            SessionsTabs.SelectedItem = tabItem;
-            fullScreenMenuItem.Header = ReferenceEquals(_fullScreenSession, tab)
+            tab.OwnerWindow.SessionsTabs.SelectedItem = tabItem;
+            fullScreenMenuItem.Header = ReferenceEquals(tab.OwnerWindow._fullScreenSession, tab)
                 ? "Exit full screen (F11 / Esc)"
                 : "Enter full screen (F11)";
         };
-        fullScreenMenuItem.Click += (_, _) => ToggleFullScreen(tab);
+        fullScreenMenuItem.Click += (_, _) => tab.OwnerWindow.ToggleFullScreen(tab);
         System.Windows.Automation.AutomationProperties.SetName(tabItem, title);
         _sessions.Add(tab);
         _sessionItems.Add(tab, tabItem);
@@ -181,6 +222,14 @@ public partial class MainWindow : Window
 
     private void NewSession_Click(object sender, RoutedEventArgs e)
     {
+        if (!SessionsTabs.Items.Contains(ConnectionsTab))
+        {
+            SessionsTabs.AddLocationHint = AddLocationHint.First;
+            SessionsTabs.Items.Insert(0, ConnectionsTab);
+            SessionsTabs.AddLocationHint = AddLocationHint.Last;
+            SessionsTabs.FixedHeaderCount = 1;
+        }
+
         HostBox.Clear();
         UsernameBox.Clear();
         PasswordBox.Clear();
@@ -238,7 +287,7 @@ public partial class MainWindow : Window
         if (tab.IsConnecting) return;
 
         tab.IsConnecting = true;
-        UpdateSessionContentMargin();
+        tab.OwnerWindow.UpdateSessionContentMargin();
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
         var sessionStarted = false;
         var host = tab.Host;
@@ -246,9 +295,9 @@ public partial class MainWindow : Window
         var username = tab.Username;
         var endpointHost = string.IsNullOrWhiteSpace(tab.GatewayHost) ? host : tab.GatewayHost;
         var endpointPort = string.IsNullOrWhiteSpace(tab.GatewayHost) ? port : 443;
-        SetSessionConnected(tab, false);
-        SetSessionContent(tab, MakeConnectionPlaceholder("Checking RDP service…", $"Testing {endpointHost}:{endpointPort}", "Connecting"));
-        StatusText.Text = string.IsNullOrWhiteSpace(tab.GatewayHost)
+        tab.OwnerWindow.SetSessionConnected(tab, false);
+        tab.OwnerWindow.SetSessionContent(tab, MakeConnectionPlaceholder("Checking RDP service…", $"Testing {endpointHost}:{endpointPort}", "Connecting"));
+        tab.OwnerWindow.StatusText.Text = string.IsNullOrWhiteSpace(tab.GatewayHost)
             ? $"Checking RDP availability on {endpointHost}:{endpointPort}…"
             : $"Checking RD Gateway availability on {endpointHost}:{endpointPort}…";
 
@@ -260,18 +309,18 @@ public partial class MainWindow : Window
 
             var ax = new RdpActiveXHost();
             ax.LoginCompleted += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ax.ResizeRemoteDesktop));
-            ax.ResizeDiagnostics += (_, message) => Dispatcher.BeginInvoke(new Action(() => StatusText.Text = message));
-            ax.SessionEnded += (_, message) => Dispatcher.BeginInvoke(new Action(() => HandleSessionEnded(tab, ax, message)));
-            ax.FullScreenShortcutPressed += (_, key) => Dispatcher.BeginInvoke(new Action(() => HandleFullScreenShortcut(tab, key)));
+            ax.ResizeDiagnostics += (_, message) => Dispatcher.BeginInvoke(new Action(() => tab.OwnerWindow.StatusText.Text = message));
+            ax.SessionEnded += (_, message) => Dispatcher.BeginInvoke(new Action(() => tab.OwnerWindow.HandleSessionEnded(tab, ax, message)));
+            ax.FullScreenShortcutPressed += (_, key) => Dispatcher.BeginInvoke(new Action(() => tab.OwnerWindow.HandleFullScreenShortcut(tab, key)));
             var hostView = new WindowsFormsHost { Child = ax, Background = WpfBrushes.Black, HorizontalAlignment = WpfHorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(0) };
             SetSessionContent(tab, hostView);
-            hostView.SizeChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() => ResizeRdpHost(ax, hostView)));
-            hostView.Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => ResizeRdpHost(ax, hostView)));
+            hostView.SizeChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() => tab.OwnerWindow.ResizeRdpHost(ax, hostView)));
+            hostView.Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => tab.OwnerWindow.ResizeRdpHost(ax, hostView)));
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
             hostView.UpdateLayout();
-            ResizeRdpHost(ax, hostView);
+            tab.OwnerWindow.ResizeRdpHost(ax, hostView);
             ax.PerformLayout();
-            StatusText.Text = "Starting the Windows Remote Desktop client…";
+            tab.OwnerWindow.StatusText.Text = "Starting the Windows Remote Desktop client…";
             if (string.IsNullOrEmpty(password))
             {
                 var savedCredential = WindowsCredentialStore.ReadRemoteDesktopCredential(host);
@@ -279,7 +328,7 @@ public partial class MainWindow : Window
                 {
                     if (string.IsNullOrEmpty(username)) username = savedCredential.Value.UserName;
                     password = savedCredential.Value.Password;
-                    StatusText.Text = "Using Windows Credential Manager credentials…";
+                    tab.OwnerWindow.StatusText.Text = "Using Windows Credential Manager credentials…";
                 }
             }
             tab.Username = username;
@@ -290,6 +339,7 @@ public partial class MainWindow : Window
             var elapsed = 0;
             watcher.Tick += (_, _) =>
             {
+                var owner = tab.OwnerWindow;
                 elapsed++;
                 try
                 {
@@ -298,62 +348,62 @@ public partial class MainWindow : Window
                         if (!tab.IsConnected)
                         {
                             tab.IsConnecting = false;
-                            SetSessionConnected(tab, true);
-                            StatusText.Text = $"RDP session connected · {host}";
+                            owner.SetSessionConnected(tab, true);
+                            owner.StatusText.Text = $"RDP session connected · {host}";
                         }
                     }
                     else if (ax.ConnectionState == 0 || elapsed >= 45)
                     {
                         watcher.Stop();
-                        _connectionWatchers.Remove(tab);
+                        owner._connectionWatchers.Remove(tab);
                         if (tab.IsConnected)
-                            HandleSessionEnded(tab, ax, $"The connection to {host} was lost.");
+                            owner.HandleSessionEnded(tab, ax, $"The connection to {host} was lost.");
                         else
                         {
                             tab.IsConnecting = false;
-                            CloseSessionContent(tab);
-                            SetSessionContent(tab, MakeConnectionPlaceholder("RDP connection failed", elapsed >= 45 ? $"Timed out waiting for RDP authentication · {host}" : $"RDP could not connect · {host}", "Disconnected", tab));
-                            StatusText.Text = elapsed >= 45 ? $"Timed out waiting for RDP authentication · {host}" : $"RDP could not connect · {host}";
+                            owner.CloseSessionContent(tab);
+                            owner.SetSessionContent(tab, owner.MakeConnectionPlaceholder("RDP connection failed", elapsed >= 45 ? $"Timed out waiting for RDP authentication · {host}" : $"RDP could not connect · {host}", "Disconnected", tab));
+                            owner.StatusText.Text = elapsed >= 45 ? $"Timed out waiting for RDP authentication · {host}" : $"RDP could not connect · {host}";
                         }
                     }
                 }
                 catch (Exception ex)
                 {
                     watcher.Stop();
-                    _connectionWatchers.Remove(tab);
+                    owner._connectionWatchers.Remove(tab);
                     if (tab.IsConnected)
-                        HandleSessionEnded(tab, ax, $"The connection to {host} was lost: {ex.Message}");
+                        owner.HandleSessionEnded(tab, ax, $"The connection to {host} was lost: {ex.Message}");
                     else
                     {
                         tab.IsConnecting = false;
-                        CloseSessionContent(tab);
-                        SetSessionContent(tab, MakeConnectionPlaceholder("RDP connection failed", $"Could not determine the connection state: {ex.Message}", "Disconnected", tab));
-                        StatusText.Text = $"Could not determine RDP connection state · {host}: {ex.Message}";
+                        owner.CloseSessionContent(tab);
+                        owner.SetSessionContent(tab, owner.MakeConnectionPlaceholder("RDP connection failed", $"Could not determine the connection state: {ex.Message}", "Disconnected", tab));
+                        owner.StatusText.Text = $"Could not determine RDP connection state · {host}: {ex.Message}";
                     }
                 }
             };
-            _connectionWatchers[tab] = watcher;
+            tab.OwnerWindow._connectionWatchers[tab] = watcher;
             watcher.Start();
             sessionStarted = true;
         }
         catch (OperationCanceledException)
         {
-            CloseSessionContent(tab);
-            SetSessionContent(tab, MakeConnectionPlaceholder("RDP endpoint did not respond", $"Timed out checking {endpointHost}:{endpointPort}. Check network/firewall settings and try again.", "Unavailable", tab));
-            StatusText.Text = $"Timed out connecting to {endpointHost}:{endpointPort}.";
+            tab.OwnerWindow.CloseSessionContent(tab);
+            tab.OwnerWindow.SetSessionContent(tab, tab.OwnerWindow.MakeConnectionPlaceholder("RDP endpoint did not respond", $"Timed out checking {endpointHost}:{endpointPort}. Check network/firewall settings and try again.", "Unavailable", tab));
+            tab.OwnerWindow.StatusText.Text = $"Timed out connecting to {endpointHost}:{endpointPort}.";
         }
         catch (Exception ex)
         {
-            CloseSessionContent(tab);
-            SetSessionContent(tab, MakeConnectionPlaceholder("Could not start RDP", ex.Message, "Connection error", tab));
-            StatusText.Text = $"RDP connection error · {endpointHost}:{endpointPort} · {ex.GetType().Name}: {ex.Message}";
+            tab.OwnerWindow.CloseSessionContent(tab);
+            tab.OwnerWindow.SetSessionContent(tab, tab.OwnerWindow.MakeConnectionPlaceholder("Could not start RDP", ex.Message, "Connection error", tab));
+            tab.OwnerWindow.StatusText.Text = $"RDP connection error · {endpointHost}:{endpointPort} · {ex.GetType().Name}: {ex.Message}";
         }
         finally
         {
             if (!sessionStarted)
                 tab.IsConnecting = false;
-            UpdateSessionContentMargin();
-            UpdateSummary();
+            tab.OwnerWindow.UpdateSessionContentMargin();
+            tab.OwnerWindow.UpdateSummary();
         }
     }
 
@@ -428,7 +478,7 @@ public partial class MainWindow : Window
                 Tag = reconnectTab
             };
             System.Windows.Automation.AutomationProperties.SetName(reconnectButton, $"Reconnect to {reconnectTab.Host}");
-            reconnectButton.Click += async (_, _) => await ReconnectSessionAsync(reconnectTab);
+            reconnectButton.Click += async (_, _) => await reconnectTab.OwnerWindow.ReconnectSessionAsync(reconnectTab);
             panel.Children.Add(reconnectButton);
         }
         return panel;
@@ -436,6 +486,12 @@ public partial class MainWindow : Window
 
     private void SetSessionConnected(SessionTab tab, bool connected)
     {
+        if (!ReferenceEquals(tab.OwnerWindow, this))
+        {
+            tab.OwnerWindow.SetSessionConnected(tab, connected);
+            return;
+        }
+
         tab.IsConnected = connected;
         if (_sessionIndicators.TryGetValue(tab, out var indicator))
             indicator.SetResourceReference(TextBlock.ForegroundProperty, connected ? "StatusAvailableBrush" : "MutedBrush");
@@ -445,6 +501,12 @@ public partial class MainWindow : Window
 
     private void SetSessionContent(SessionTab tab, FrameworkElement content)
     {
+        if (!ReferenceEquals(tab.OwnerWindow, this))
+        {
+            tab.OwnerWindow.SetSessionContent(tab, content);
+            return;
+        }
+
         tab.Content = content;
         if (_sessionItems.TryGetValue(tab, out var tabItem))
             tabItem.Content = content;
@@ -471,6 +533,84 @@ public partial class MainWindow : Window
             UpdateSessionContentMargin();
         }
     }
+
+    private void SessionsTabs_ItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is not null)
+        {
+            foreach (var tabItem in e.OldItems.OfType<TabItem>())
+            {
+                if (tabItem.Tag is not SessionTab tab || !ReferenceEquals(tab.OwnerWindow, this))
+                    continue;
+                if (ReferenceEquals(_fullScreenSession, tab))
+                    ExitFullScreen();
+                _sessions.Remove(tab);
+                _sessionItems.Remove(tab);
+            }
+        }
+
+        if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is not null)
+        {
+            foreach (var tabItem in e.NewItems.OfType<TabItem>())
+            {
+                if (tabItem.Tag is not SessionTab tab)
+                    continue;
+
+                var source = tab.OwnerWindow;
+                if (!ReferenceEquals(source, this))
+                {
+                    source._sessionItems.Remove(tab);
+                    source._sessionIndicators.Remove(tab, out var indicator);
+                    if (indicator is not null)
+                        _sessionIndicators[tab] = indicator;
+                    if (source._connectionWatchers.Remove(tab, out var watcher))
+                        _connectionWatchers[tab] = watcher;
+                    source.UpdateSummary();
+                    source.UpdateSessionContentMargin();
+                    tab.OwnerWindow = this;
+                }
+
+                _sessionItems[tab] = tabItem;
+                if (!_sessions.Contains(tab))
+                {
+                    var tabIndex = SessionsTabs.Items.IndexOf(tabItem);
+                    var sessionIndex = tabIndex - (SessionsTabs.Items.Contains(ConnectionsTab) ? 1 : 0);
+                    _sessions.Insert(Math.Clamp(sessionIndex, 0, _sessions.Count), tab);
+                }
+            }
+        }
+
+        if (e.Action == NotifyCollectionChangedAction.Move)
+            SynchronizeSessionOrder();
+
+        UpdateSummary();
+        UpdateSessionContentMargin();
+    }
+
+    private void SynchronizeSessionOrder()
+    {
+        var orderedSessions = SessionsTabs.Items.OfType<TabItem>()
+            .Select(item => item.Tag)
+            .OfType<SessionTab>()
+            .ToArray();
+        for (var index = 0; index < orderedSessions.Length; index++)
+        {
+            var currentIndex = _sessions.IndexOf(orderedSessions[index]);
+            if (currentIndex >= 0 && currentIndex != index)
+                _sessions.Move(currentIndex, index);
+        }
+    }
+
+    public INewTabHost<Window> GetNewHost(IInterTabClient interTabClient, object partition, TabablzControl source)
+    {
+        var window = new MainWindow(true);
+        return new NewTabHost<Window>(window, window.SessionsTabs);
+    }
+
+    public TabEmptiedResponse TabEmptiedHandler(TabablzControl tabControl, Window window) =>
+        window is MainWindow { _isDetachedWindow: true }
+            ? TabEmptiedResponse.CloseWindowOrLayoutBranch
+            : TabEmptiedResponse.DoNothing;
 
     private void SessionsTabs_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -705,7 +845,7 @@ public partial class MainWindow : Window
     {
         while (source is not null)
         {
-            if (source is System.Windows.Controls.Primitives.ButtonBase or TabItem)
+            if (source is System.Windows.Controls.Primitives.ButtonBase or TabItem or DragablzItem)
                 return true;
             if (ReferenceEquals(source, SessionsTabs.Parent)) break;
             source = source is Visual ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
@@ -768,12 +908,6 @@ public partial class MainWindow : Window
             : new Thickness(0);
     }
 
-    private void CloseSession_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.Tag is SessionTab tab)
-            RemoveSession(tab);
-    }
-
     private void RemoveSession(SessionTab tab)
     {
         if (ReferenceEquals(_fullScreenSession, tab))
@@ -783,12 +917,24 @@ public partial class MainWindow : Window
             SessionsTabs.Items.Remove(tabItem);
         _sessionIndicators.Remove(tab);
         _sessions.Remove(tab);
-        if (_sessions.Count == 0) SessionsTabs.SelectedItem = ConnectionsTab;
+        if (_sessions.Count == 0)
+        {
+            if (_isDetachedWindow && !SessionsTabs.Items.Contains(ConnectionsTab))
+                Close();
+            else if (SessionsTabs.Items.Contains(ConnectionsTab))
+                SessionsTabs.SelectedItem = ConnectionsTab;
+        }
         UpdateSummary();
     }
 
     private void CloseSessionContent(SessionTab tab)
     {
+        if (!ReferenceEquals(tab.OwnerWindow, this))
+        {
+            tab.OwnerWindow.CloseSessionContent(tab);
+            return;
+        }
+
         if (_connectionWatchers.Remove(tab, out var watcher)) watcher.Stop();
         try
         {
@@ -1911,6 +2057,15 @@ public partial class MainWindow : Window
     {
         if (_isClosing) return;
 
+        if (_isDetachedWindow)
+        {
+            _isClosing = true;
+            if (_fullScreenSession is not null)
+                ExitFullScreen();
+            CleanupWindowResources();
+            return;
+        }
+
         e.Cancel = true;
         _isClosing = true;
         if (_fullScreenSession is not null)
@@ -1938,9 +2093,18 @@ public partial class MainWindow : Window
         {
             StatusText.Text = $"Could not save window placement: {ex.Message}";
         }
+        CleanupWindowResources();
+        Close();
+    }
+
+    private void CleanupWindowResources()
+    {
         _coordinatorRefreshTimer.Stop();
         _coordinatorClient.Dispose();
-        foreach (var tab in _sessions.ToArray()) CloseSessionContent(tab);
-        Close();
+        foreach (var tab in _sessions.ToArray())
+            CloseSessionContent(tab);
+        OpenWindows.Remove(this);
+        if (ReferenceEquals(_mainWindow, this))
+            _mainWindow = OpenWindows.FirstOrDefault(window => !window._isDetachedWindow);
     }
 }
