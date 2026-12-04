@@ -32,7 +32,7 @@ jobs:
         run: dotnet publish Client/TeamConnect.Client.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/TeamConnect
 
       - name: Publish coordinator API
-        run: dotnet publish Coordinator/TeamConnect.Coordinator.Api.csproj --configuration Release --runtime win-x64 --self-contained false -o artifacts/Coordinator
+        run: dotnet publish Coordinator/TeamConnect.Coordinator.Api.csproj --configuration Release --runtime win-x64 --self-contained true -o artifacts/Coordinator
 
       - name: Include coordinator configuration template
         shell: pwsh

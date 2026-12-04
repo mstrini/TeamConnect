@@ -29,8 +29,8 @@ Restrict TCP 8467 at network firewalls to the Coordinator's fixed address(es). T
 
 ## 1. Install and configure the Coordinator
 
-1. On a Windows Server, install IIS, enable Windows Authentication, disable Anonymous Authentication for the site, and install the ASP.NET Core Hosting Bundle matching the published API. Configure an HTTPS binding and a certificate trusted by client computers.
-2. Extract `TeamConnect-Coordinator-win-x64.zip` to the IIS site's application directory. Keep the included `coordinator.example.json` as a template; copy it to `coordinator.json` beside the published API. The example is not production-ready.
+1. On a Windows Server, install IIS, enable Windows Authentication, disable Anonymous Authentication for the site, and install the ASP.NET Core Hosting Bundle to provide IIS's ASP.NET Core Module (ANCM). The API package is self-contained for `win-x64`, so no separate .NET runtime installation is needed for TeamConnect. Configure an HTTPS binding and a certificate trusted by client computers.
+2. Extract `TeamConnect-Coordinator-win-x64.zip` to the IIS site's application directory. IIS starts the bundled `TeamConnect.Coordinator.Api.exe`; do not change `web.config` back to `dotnet` plus a DLL. Keep the included `coordinator.example.json` as a template; copy it to `coordinator.json` beside the published API. The example is not production-ready.
 3. Set each folder's `AllowedGroupSids` to the SID of its AD security group, and replace example machine IDs, names, RDP hostnames, and values. Empty group lists deny catalog access. Do not put RDP passwords in this file.
 4. Secure `coordinator.json` to administrators and the IIS application-pool identity. The `/health` endpoint is anonymous and returns no machine information; catalog access requires Windows Authentication.
 5. Keep the Coordinator server's HTTPS certificate for client-to-IIS access separate from the mTLS Agent certificates described below.

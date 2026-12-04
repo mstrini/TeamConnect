@@ -4,8 +4,8 @@ The API serves coordinator-managed folders and machines to the current Windows u
 
 ## Configure
 
-1. Publish `TeamConnect.Coordinator.Api.csproj` to a Windows Server with IIS and the ASP.NET Core Hosting Bundle installed.
-2. Copy `coordinator.example.json` beside the published API as `coordinator.json`.
+1. Extract the self-contained `TeamConnect-Coordinator-win-x64.zip` package to a Windows Server with IIS and the ASP.NET Core Hosting Bundle installed. The bundle supplies IIS's ASP.NET Core Module (ANCM); TeamConnect's bundled `TeamConnect.Coordinator.Api.exe` includes its .NET runtime, so no separate runtime installation is needed for this API. Use the `win-x64` package on a 64-bit Windows server.
+2. Copy `coordinator.example.json` beside `TeamConnect.Coordinator.Api.exe` as `coordinator.json`. IIS launches the bundled EXE through the included `web.config`; keep `processPath` pointing at the EXE rather than `dotnet` and a DLL.
 3. Replace the example SID and host with real values. Use the AD security-group SID (not a display name); one matching group grants access to that folder.
 4. Configure an HTTPS binding for catalog access. The API requires Windows Authentication; `/health` is the only anonymous HTTP endpoint.
 5. In TeamConnect, choose **Coordinator** and enter the HTTPS site root. The client uses the signed-in Windows credentials and refreshes the catalog every 30 seconds.
