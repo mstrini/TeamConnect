@@ -1,4 +1,7 @@
 {
+  "AgentTransport": {
+    "CoordinatorClientCertificateSha256": "REPLACE-WITH-64-CHAR-SHA256-FINGERPRINT"
+  },
   "Catalog": {
     "Folders": [
       {
@@ -12,7 +15,9 @@
             "Id": "6b35a722-d53d-45e0-930e-67c4e60f6270",
             "Name": "Build desktop",
             "Host": "build-desktop.example.invalid",
-            "AgentTokenSha256": "",
+            "AgentHost": "build-desktop.example.invalid",
+            "AgentPort": 8467,
+            "AgentCertificateSha256": "REPLACE-WITH-64-CHAR-SHA256-FINGERPRINT",
             "Port": 3389,
             "Username": "",
             "GatewayHost": "",

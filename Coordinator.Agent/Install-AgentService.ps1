@@ -15,28 +15,46 @@ $source = (Resolve-Path $PublishedDirectory).Path
 $executable = Join-Path $source 'TeamConnect.Coordinator.Agent.exe'
 $configDirectory = Join-Path $env:ProgramData 'TeamConnect\Agent'
 $configPath = Join-Path $configDirectory 'appsettings.json'
-$legacyConfigPath = Join-Path $env:ProgramData 'EasyConnect\Agent\appsettings.json'
 if (-not (Test-Path $executable)) {
 	throw "Published agent executable not found: $executable"
 }
-if (-not (Test-Path $configPath) -and (Test-Path $legacyConfigPath)) {
-	New-Item -ItemType Directory -Path $configDirectory -Force | Out-Null
-	Copy-Item $legacyConfigPath $configPath
-}
 if (-not (Test-Path $configPath)) {
-	throw "Create and secure the agent configuration before installation: $configPath"
+	$exampleConfigPath = Join-Path $source 'appsettings.example.json'
+	if (-not (Test-Path $exampleConfigPath)) {
+		throw "Agent configuration template not found: $exampleConfigPath"
+	}
+	New-Item -ItemType Directory -Path $configDirectory -Force | Out-Null
+	Copy-Item $exampleConfigPath $configPath
+	throw "Created a new configuration template at $configPath. Configure the machine ID, certificates, and coordinator IP, then rerun this installer. The legacy EasyConnect configuration was left untouched."
 }
 
-$installDirectory = Join-Path $env:ProgramFiles 'TeamConnect\CoordinatorAgent'
-New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
-Copy-Item -Path (Join-Path $source '*') -Destination $installDirectory -Recurse -Force
+$agentSettings = (Get-Content -Path $configPath -Raw | ConvertFrom-Json).Agent
+if ($null -eq $agentSettings -or $agentSettings.ListenPort -lt 1 -or $agentSettings.ListenPort -gt 65535) {
+	throw 'Agent ListenPort must be configured between 1 and 65535.'
+}
+$listenAddress = $null
+if ([string]::IsNullOrWhiteSpace($agentSettings.MachineId) -or
+	-not [System.Net.IPAddress]::TryParse($agentSettings.ListenAddress, [ref]$listenAddress) -or
+	$agentSettings.AgentCertificateSha256 -notmatch '^[0-9A-Fa-f]{64}$' -or
+	$agentSettings.CoordinatorCertificateSha256 -notmatch '^[0-9A-Fa-f]{64}$') {
+	throw 'Set the machine ID, listener IP, and both 64-character SHA-256 certificate fingerprints before installing the agent.'
+}
+$allowedAddresses = @($agentSettings.AllowedCoordinatorAddresses)
+if ($allowedAddresses.Count -eq 0) {
+	throw 'Configure at least one AllowedCoordinatorAddresses IP before installing the agent.'
+}
+foreach ($address in $allowedAddresses) {
+	$parsedAddress = $null
+	if (-not [System.Net.IPAddress]::TryParse($address, [ref]$parsedAddress)) {
+		throw "Allowed coordinator address is not a valid IP address: $address"
+	}
+}
 
 & icacls.exe $configPath /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' | Out-Null
 if ($LASTEXITCODE -ne 0) {
 	throw 'Could not restrict the agent configuration file permissions.'
 }
 
-$servicePath = Join-Path $installDirectory 'TeamConnect.Coordinator.Agent.exe'
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 $legacyService = Get-Service -Name $legacyServiceName -ErrorAction SilentlyContinue
 if ($null -ne $service) {
@@ -45,6 +63,17 @@ if ($null -ne $service) {
 if ($null -ne $legacyService) {
 	Stop-Service -Name $legacyServiceName -Force -ErrorAction SilentlyContinue
 }
+
+$installDirectory = Join-Path $env:ProgramFiles 'TeamConnect\CoordinatorAgent'
+New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
+Copy-Item -Path (Join-Path $source '*') -Destination $installDirectory -Recurse -Force
+$servicePath = Join-Path $installDirectory 'TeamConnect.Coordinator.Agent.exe'
+
+$firewallRuleName = 'TeamConnect Coordinator Agent TCP'
+Get-NetFirewallRule -DisplayName $firewallRuleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName $firewallRuleName `
+	-Direction Inbound -Action Allow -Protocol TCP -LocalPort $agentSettings.ListenPort `
+	-RemoteAddress $allowedAddresses -Program $servicePath -Profile Domain,Private | Out-Null
 
 if ($null -eq $service) {
 	New-Service -Name $serviceName `

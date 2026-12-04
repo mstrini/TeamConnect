@@ -7,6 +7,7 @@ builder.Configuration.AddJsonFile("coordinator.json", optional: false, reloadOnC
 builder.Services.AddAuthentication(IISDefaults.AuthenticationScheme);
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<CoordinatorAgentHeartbeatStore>();
+builder.Services.AddHostedService<CoordinatorAgentConnectionWorker>();
 
 var app = builder.Build();
 app.UseAuthentication();
@@ -27,7 +28,8 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
             Machines = folder.Machines.Select(machine =>
             {
                 var heartbeat = heartbeatStore.GetLive(machine.Id, now);
-                var agentConfigured = !string.IsNullOrWhiteSpace(machine.AgentTokenSha256);
+                var agentConfigured = !string.IsNullOrWhiteSpace(machine.AgentCertificateSha256)
+                    || !string.IsNullOrWhiteSpace(machine.AgentTokenSha256);
                 return new CoordinatorMachineResponse
                 {
                     Id = machine.Id,
@@ -51,7 +53,6 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
     return Results.Ok(new CoordinatorCatalogResponse { Folders = visibleFolders });
 }).RequireAuthorization();
 
-app.MapCoordinatorAgentEndpoints();
 app.Run();
 
 static bool IsAllowed(ClaimsPrincipal user, IEnumerable<string> allowedGroupSids)
@@ -105,6 +106,9 @@ public sealed class CoordinatorMachineConfiguration
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Host { get; set; } = "";
+    public string AgentHost { get; set; } = "";
+    public int AgentPort { get; set; } = 8467;
+    public string AgentCertificateSha256 { get; set; } = "";
     public string AgentTokenSha256 { get; set; } = "";
     public int Port { get; set; } = 3389;
     public string Username { get; set; } = "";

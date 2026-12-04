@@ -7,12 +7,19 @@ The API serves coordinator-managed folders and machines to the current Windows u
 1. Publish `TeamConnect.Coordinator.Api.csproj` to a Windows Server with IIS and the ASP.NET Core Hosting Bundle installed.
 2. Copy `coordinator.example.json` beside the published API as `coordinator.json`.
 3. Replace the example SID and host with real values. Use the AD security-group SID (not a display name); one matching group grants access to that folder.
-4. Configure an HTTPS binding. IIS Windows Authentication remains required for catalog access; only `/api/v1/agent/heartbeat` allows anonymous IIS transport because that endpoint validates its own per-machine bearer token.
+4. Configure an HTTPS binding for catalog access. The API requires Windows Authentication; `/health` is the only anonymous HTTP endpoint.
 5. In TeamConnect, choose **Coordinator** and enter the HTTPS site root. The client uses the signed-in Windows credentials and refreshes the catalog every 30 seconds.
-6. For each host, provision a unique agent token as described in `../Coordinator.Agent/README.md`. Store only its SHA-256 hash in that machine's `AgentTokenSha256` field; a configured agent machine is shown Offline until a recent heartbeat arrives.
+6. Configure a coordinator client certificate in `Local Computer\Personal`, with a private key and Client Authentication EKU. Set its 64-character SHA-256 fingerprint in `AgentTransport:CoordinatorClientCertificateSha256`, grant the IIS application-pool identity read access to its private key, and ensure the issuing CA/revocation endpoints are reachable.
+7. For each agent-enabled machine, set `AgentHost` to its reachable DNS name, `AgentPort` to `8467`, and `AgentCertificateSha256` to the SHA-256 fingerprint of that host's TLS server certificate. The certificate DNS name must match `AgentHost`; its CA must be trusted by the coordinator server. Remove the old `AgentTokenSha256` setting after migration.
+8. Allow outbound TCP from the coordinator to each configured agent on port 8467. Do not configure a client-to-agent or agent-to-coordinator internet path.
+
+## Agent transport security
+
+The coordinator initiates a persistent TCP connection to each agent. TLS 1.2/1.3 mutual authentication is required: the coordinator presents its pinned client certificate, and each agent presents its pinned server certificate. Both sides validate certificate chains, validity periods, and certificate usage; the coordinator additionally pins each machine's SHA-256 fingerprint, and the agent pins the coordinator certificate's SHA-256 fingerprint. Only bounded, length-prefixed status-heartbeat frames are accepted.
+There is no remote command channel. Install the agent certificate in `Local Computer\Personal` on each agent host and the trusted issuing CA chain on both sides. Keep certificate private keys accessible only to the service identities and administrators.
 
 The catalog endpoint is `GET /api/v1/catalog`; `/health` is anonymous and contains no machine data. No passwords are stored in the catalog. Keep the API reachable only from the intended corporate network/VPN.
 
 ## Current limitations
 
-The Windows service in `../Coordinator.Agent` reports active/disconnected logged-on session state, user, client name, logon time, and idle time. Heartbeats are held in memory; after 90 seconds without one the machine is shown Offline. The API does not yet create reservations or prevent simultaneous RDP connections; shared visibility must not be treated as an exclusive lease. The app still connects directly to the configured RDP host after the user selects a shared tile.
+The Windows service in `../Coordinator.Agent` reports active/disconnected logged-on session state, user, client name, logon time, and idle time. Agents stream status every 20 seconds over the authenticated connection; after 90 seconds without a heartbeat the machine is shown Offline. Connections and heartbeat state are held in memory and reconnect after coordinator or agent restarts. The API does not create reservations or prevent simultaneous RDP connections; shared visibility must not be treated as an exclusive lease. The app still connects directly to the configured RDP host after the user selects a shared tile.

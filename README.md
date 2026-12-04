@@ -1,0 +1,142 @@
+# TeamConnect
+
+TeamConnect consists of a Windows WPF client, an IIS-hosted Coordinator API, and an optional Windows Agent installed on each managed desktop. This README is the central installation and certificate setup guide; the project-specific READMEs contain component details.
+
+## Packages
+
+Download the matching packages from the [latest GitHub release](https://github.com/mstrini/TeamConnect/releases):
+
+- **TeamConnect-win-x64.zip** — WPF client.
+- **TeamConnect-Coordinator-win-x64.zip** — IIS API and `coordinator.example.json`.
+- **TeamConnect-Agent-win-x64.zip** — Windows service, agent configuration template, and service installer.
+- **TeamConnect-Install-Guide.zip** — this guide and the preview certificate provisioning script.
+
+The repository is private. Users need repository access to download these assets. The preview tag is a pre-release and is intended for evaluation, not production.
+
+## Network layout
+
+The client connects to the Coordinator's HTTPS catalog endpoint (normally TCP 443) using Windows Authentication. The Coordinator initiates a persistent outbound TCP connection **from the Coordinator to each Agent** on TCP 8467. The Agent streams status heartbeats over that connection every 20 seconds. After 90 seconds without a heartbeat, the catalog reports the machine Offline. The Agent does not initiate a connection to the Coordinator and exposes no HTTP, shell, or command endpoint.
+
+Permit only these paths:
+
+| Source | Destination | Port | Purpose |
+| --- | --- | ---: | --- |
+| TeamConnect clients | Coordinator IIS site | TCP 443 (or your HTTPS binding) | Windows-authenticated catalog |
+| Coordinator server | Each Agent host | TCP 8467 | Mutual-TLS status stream |
+| Agent host | Coordinator server | none required | The Agent opens no outbound session |
+
+Restrict TCP 8467 at network firewalls to the Coordinator's fixed address(es). The Agent installer adds a Windows Firewall rule scoped to the configured Coordinator IPs, listener port, program, and Domain/Private profiles. Do not expose the port to user or public networks.
+
+## 1. Install and configure the Coordinator
+
+1. On a Windows Server, install IIS, enable Windows Authentication, disable Anonymous Authentication for the site, and install the ASP.NET Core Hosting Bundle matching the published API. Configure an HTTPS binding and a certificate trusted by client computers.
+2. Extract `TeamConnect-Coordinator-win-x64.zip` to the IIS site's application directory. Keep the included `coordinator.example.json` as a template; copy it to `coordinator.json` beside the published API. The example is not production-ready.
+3. Set each folder's `AllowedGroupSids` to the SID of its AD security group, and replace example machine IDs, names, RDP hostnames, and values. Empty group lists deny catalog access. Do not put RDP passwords in this file.
+4. Secure `coordinator.json` to administrators and the IIS application-pool identity. The `/health` endpoint is anonymous and returns no machine information; catalog access requires Windows Authentication.
+5. Keep the Coordinator server's HTTPS certificate for client-to-IIS access separate from the mTLS Agent certificates described below.
+
+## 2. Create preview mTLS certificates
+
+For production, use the organization's AD CS/PKI. Issue a unique Agent certificate per host with **Server Authentication** EKU and a DNS SAN matching that host's `AgentHost`, plus a Coordinator certificate with **Client Authentication** EKU. Trust the issuing CA on the Coordinator and Agent hosts, allow revocation checks to reach the CA, and protect private keys. The included script creates a private, self-signed **preview/test CA** and these leaf certificates; it is not a replacement for corporate PKI.
+
+Run certificate issuance on a dedicated, trusted Windows admin workstation with PowerShell 5.1 or later. Do not issue from a source repository folder. This creates a new, access-restricted output directory; the PFX files contain private keys and must be transferred securely and deleted from temporary locations after installation.
+
+```powershell
+$script = '.\scripts\New-TeamConnectPreviewCertificates.ps1'
+$machineIds = @(
+	'6b35a722-d53d-45e0-930e-67c4e60f6270',
+	'REPLACE-WITH-SECOND-MACHINE-ID'
+)
+$agentDnsNames = @(
+	'desktop01.contoso.example',
+	'desktop02.contoso.example'
+)
+& $script -Mode Issue `
+	-OutputDirectory 'C:\Secure\TeamConnectPreviewPki' `
+	-AgentMachineIds $machineIds `
+	-AgentDnsNames $agentDnsNames
+```
+
+The script prompts for a strong PFX password (at least 16 characters). It creates a five-year preview root CA in the issuing user's certificate store, one-year leaf certificates, and `certificate-config.json` containing SHA-256 fingerprints and the machine-to-certificate mapping. The issuing CA private key is non-exportable and stays on the admin workstation; generated leaf private keys are exported to password-protected PFX files and removed from its certificate store. Protect the workstation. If the CA key is lost, issue a new preview CA and replace the trusted root on all hosts. Do not commit the bundle, PFX files, passwords, or real configuration.
+
+`certificate-config.json` is not secret, but it contains the fingerprints that must match configuration exactly. Copy them as follows:
+
+- `CoordinatorClientCertificateSha256` → `AgentTransport.CoordinatorClientCertificateSha256` in the Coordinator's `coordinator.json`.
+- Each agent's `AgentCertificateSha256`, `AgentHost`, `AgentPort`, and `MachineId` → the matching entry in `Catalog.Folders[].Machines[]` (`AgentPort` is TCP 8467).
+- `CoordinatorClientCertificateSha256` → `Agent.CoordinatorCertificateSha256` on **every** Agent.
+- The matching Agent's `MachineId` and `AgentCertificateSha256` → `Agent.MachineId` and `Agent.AgentCertificateSha256` in that Agent's settings.
+- `Agent.AllowedCoordinatorAddresses` → the Coordinator's actual source IP address(es) as seen by the Agent. Do not use a broad subnet unless it is explicitly required and approved.
+
+The fingerprint pins a leaf certificate; it does not replace CA-chain validation. Do not disable TLS validation. If a certificate is renewed, update the corresponding pins and restart/recycle the affected services as part of the same change window.
+
+## 3. Install certificates on target hosts
+
+Securely transfer the root `.cer` and only the appropriate leaf PFX to each destination host. The Coordinator needs `CoordinatorClient.pfx`; each Agent needs only its numbered `Agent-XX.pfx`. Use elevated PowerShell on each destination. Import the Coordinator certificate on the Coordinator server:
+
+```powershell
+& 'C:\Secure\TeamConnectInstall\scripts\New-TeamConnectPreviewCertificates.ps1' `
+	-Mode Install `
+	-BundleDirectory 'C:\Secure\TeamConnectPreviewPki' `
+	-Role Coordinator
+
+```
+
+Import an Agent certificate on its matching host; use the `Index` from `certificate-config.json`:
+
+```powershell
+& 'C:\Secure\TeamConnectInstall\scripts\New-TeamConnectPreviewCertificates.ps1' `
+	-Mode Install `
+	-BundleDirectory 'C:\Secure\TeamConnectPreviewPki' `
+	-Role Agent `
+	-AgentIndex 1
+```
+
+Install mode adds the public preview CA to **Local Computer → Trusted Root Certification Authorities**, imports only the requested leaf PFX into **Local Computer → Personal**, prompts for its password, and verifies its SHA-256 fingerprint against the manifest. For production CA-issued certificates, install the organization CA chain and the appropriate leaf certificates by your normal PKI process.
+
+The IIS application-pool identity needs read access to the Coordinator client certificate private key. Use `certlm.msc` → **Personal → Certificates** → the TeamConnect Coordinator client certificate → **All Tasks → Manage Private Keys**, then grant Read to the actual `IIS AppPool\<pool-name>` identity. On Agents, the service runs as LocalSystem by default; ensure LocalSystem and Administrators retain access to the Agent private key. Keep private-key ACLs narrow.
+
+
+## 4. Configure and install Agents
+
+On each Agent host, create `%ProgramData%\TeamConnect\Agent\appsettings.json` from the Agent package's `appsettings.example.json`. Fill in the machine ID, Agent certificate SHA-256 fingerprint, Coordinator certificate SHA-256 fingerprint, the Coordinator source IP allow-list, and the listener address/port (`0.0.0.0:8467` is suitable only when host firewall/network ACLs restrict access). Protect the configuration file; the installer applies an ACL for SYSTEM and local Administrators.
+
+Extract the Agent package to a local directory, open an elevated PowerShell session, then run:
+
+```powershell
+.\Install-AgentService.ps1 -PublishedDirectory 'C:\Install\TeamConnectAgent'
+```
+
+The installer validates the configuration, installs/updates the Windows service, and creates the scoped inbound Windows Firewall rule. If no TeamConnect configuration exists, it copies the example template and stops instead of copying legacy bearer-token credentials; configure the new certificate settings and run it again. The old EasyConnect configuration remains untouched.
+
+On network firewalls, allow Coordinator → Agent TCP 8467. No Agent → Coordinator firewall rule is needed. The Coordinator process must be able to reach every configured Agent and the certificate revocation endpoints. Recycle the Coordinator IIS application pool after changing `coordinator.json`; restart the Agent service after changing its settings.
+
+## 5. Configure Coordinator agent entries and test
+
+In `coordinator.json`, configure the shared Coordinator client certificate fingerprint and each Agent entry. A representative Agent entry is:
+
+```json
+{
+  "Id": "6b35a722-d53d-45e0-930e-67c4e60f6270",
+  "Host": "desktop01.contoso.example",
+  "AgentHost": "desktop01.contoso.example",
+  "AgentPort": 8467,
+  "AgentCertificateSha256": "64-CHARACTER-SHA256-FINGERPRINT",
+  "Port": 3389
+}
+```
+
+`Host`/`Port` describe the RDP target. `AgentHost`/`AgentPort` independently describe the Agent listener. Remove `AgentTokenSha256`; the HTTP bearer-token heartbeat endpoint has been removed. Recycle the IIS application pool to make the background worker reload the agent connection configuration.
+
+Check the Coordinator application log for a mutually authenticated connection and incoming heartbeat. Check the Agent Windows service log for its listener and authenticated connection. The catalog should show the configured machine Offline before the first heartbeat, then report its session status. Confirm it becomes Offline after stopping the Agent service. The Coordinator retries unreachable Agents with backoff; heartbeat state is in memory and is rebuilt after the Coordinator restarts.
+
+## 6. Install the WPF client
+
+Extract `TeamConnect-win-x64.zip` to a trusted location and run `TeamConnect.exe`. The client package is self-contained for Windows x64; Windows Remote Desktop ActiveX components must still be available on the client OS. Configure the Coordinator HTTPS URL in the client. The signed-in Windows account must belong to a group allowed by the corresponding folder's `AllowedGroupSids`.
+
+The Coordinator shares catalog metadata and status, not an RDP tunnel. When a user selects a tile, the client connects to the configured RDP host directly; client-to-RDP reachability and RDP credentials remain separate requirements.
+
+## Release and operational notes
+
+A tag `vX.Y.Z-preview.N` creates a GitHub **pre-release**; a stable `vX.Y.Z` tag creates a normal release. Both include client, Coordinator, Agent, and installation-guide ZIP assets. The API and Agent status are in memory. Agent heartbeats show status only and do not reserve a machine or prevent multiple RDP connections. Keep this repository and all deployment artifacts restricted to authorized users.
+
+See [Coordinator details](Coordinator/README.md) and [Agent details](Coordinator.Agent/README.md).

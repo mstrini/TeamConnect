@@ -18,3 +18,11 @@
 # Coordinator environment-specific configuration
 /Coordinator/coordinator.json
 /Coordinator.Agent/appsettings.json
+
+# Generated certificate material and private keys
+/certificate-bundles/
+*.pfx
+*.p12
+*.key
+*.cer
+*.crt

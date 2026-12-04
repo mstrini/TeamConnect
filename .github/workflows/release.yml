@@ -38,6 +38,14 @@ jobs:
         shell: pwsh
         run: Copy-Item Coordinator/coordinator.example.json artifacts/Coordinator/coordinator.example.json
 
+      - name: Include installation guide and certificate tool
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path artifacts/Install -Force | Out-Null
+          New-Item -ItemType Directory -Path artifacts/Install/scripts -Force | Out-Null
+          Copy-Item README.md artifacts/Install/README.md
+          Copy-Item scripts/New-TeamConnectPreviewCertificates.ps1 artifacts/Install/scripts/New-TeamConnectPreviewCertificates.ps1
+
       - name: Publish Windows agent
         run: dotnet publish Coordinator.Agent/TeamConnect.Coordinator.Agent.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/CoordinatorAgent
 
@@ -55,6 +63,7 @@ jobs:
           Compress-Archive -Path artifacts/TeamConnect/* -DestinationPath artifacts/TeamConnect-win-x64.zip
           Compress-Archive -Path artifacts/Coordinator/* -DestinationPath artifacts/TeamConnect-Coordinator-win-x64.zip
           Compress-Archive -Path artifacts/CoordinatorAgent/* -DestinationPath artifacts/TeamConnect-Agent-win-x64.zip
+          Compress-Archive -Path artifacts/Install/* -DestinationPath artifacts/TeamConnect-Install-Guide.zip
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -70,4 +79,16 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         shell: pwsh
         run: |
-          gh release create $env:RELEASE_TAG artifacts/TeamConnect-win-x64.zip artifacts/TeamConnect-Coordinator-win-x64.zip artifacts/TeamConnect-Agent-win-x64.zip --title "TeamConnect $env:RELEASE_TAG" --generate-notes --verify-tag
+          $releaseArgs = @(
+            'release', 'create', $env:RELEASE_TAG,
+            'artifacts/TeamConnect-win-x64.zip',
+            'artifacts/TeamConnect-Coordinator-win-x64.zip',
+            'artifacts/TeamConnect-Agent-win-x64.zip',
+            'artifacts/TeamConnect-Install-Guide.zip',
+            '--title', "TeamConnect $env:RELEASE_TAG",
+            '--generate-notes', '--verify-tag'
+          )
+          if ($env:RELEASE_TAG -match '-(preview|alpha|beta|rc)(\.|$)') {
+            $releaseArgs += '--prerelease'
+          }
+          gh @releaseArgs
