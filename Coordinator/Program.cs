@@ -1,15 +1,35 @@
 using System.Security.Claims;
 using System.Security.Principal;
 using Microsoft.AspNetCore.Server.IISIntegration;
+using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddJsonFile("coordinator.json", optional: false, reloadOnChange: true);
+builder.Host.UseSerilog((context, _, loggerConfiguration) =>
+{
+    var configuredDirectory = context.Configuration["FileLogging:Directory"] ?? "logs";
+    var logDirectory = Path.GetFullPath(configuredDirectory, AppContext.BaseDirectory);
+    Directory.CreateDirectory(logDirectory);
+
+    loggerConfiguration
+        .MinimumLevel.Information()
+        .MinimumLevel.Override("Microsoft.AspNetCore", Serilog.Events.LogEventLevel.Warning)
+        .Enrich.FromLogContext()
+        .WriteTo.Console()
+        .WriteTo.File(
+            Path.Combine(logDirectory, "teamconnect-.log"),
+            rollingInterval: RollingInterval.Day,
+            fileSizeLimitBytes: 10 * 1024 * 1024,
+            rollOnFileSizeLimit: true,
+            retainedFileCountLimit: 10);
+});
 builder.Services.AddAuthentication(IISDefaults.AuthenticationScheme);
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<CoordinatorAgentHeartbeatStore>();
 builder.Services.AddHostedService<CoordinatorAgentConnectionWorker>();
 
 var app = builder.Build();
+app.UseSerilogRequestLogging();
 app.UseAuthentication();
 app.UseAuthorization();
 

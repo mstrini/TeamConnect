@@ -11,7 +11,8 @@ The API serves coordinator-managed folders and machines to the current Windows u
 5. In TeamConnect, choose **Coordinator** and enter the HTTPS site root. The client uses the signed-in Windows credentials and refreshes the catalog every 30 seconds.
 6. Configure a coordinator client certificate in `Local Computer\Personal`, with a private key and Client Authentication EKU. Set its 64-character SHA-256 fingerprint in `AgentTransport:CoordinatorClientCertificateSha256`, grant the IIS application-pool identity read access to its private key, and ensure the issuing CA/revocation endpoints are reachable.
 7. For each agent-enabled machine, set `AgentHost` to its reachable DNS name, `AgentPort` to `8467`, and `AgentCertificateSha256` to the SHA-256 fingerprint of that host's TLS server certificate. The certificate DNS name must match `AgentHost`; its CA must be trusted by the coordinator server. Remove the old `AgentTokenSha256` setting after migration.
-8. Allow outbound TCP from the coordinator to each configured agent on port 8467. Do not configure a client-to-agent or agent-to-coordinator internet path.
+8. Create the `logs` directory beside the API executable and grant the IIS application-pool identity Modify permission. Alternatively, set `FileLogging:Directory` in `coordinator.json` to a dedicated directory and grant permission there. The API writes HTTP request summaries and application events to `teamconnect-<date>.log`, rolling at 10 MB and retaining at most 10 files. Protect these logs as operational data.
+9. Allow outbound TCP from the coordinator to each configured agent on port 8467. Do not configure a client-to-agent or agent-to-coordinator internet path.
 
 ## Agent transport security
 

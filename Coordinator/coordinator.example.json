@@ -1,4 +1,7 @@
 {
+  "FileLogging": {
+    "Directory": "logs"
+  },
   "AgentTransport": {
     "CoordinatorClientCertificateSha256": "REPLACE-WITH-64-CHAR-SHA256-FINGERPRINT"
   },
