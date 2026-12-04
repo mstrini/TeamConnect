@@ -5,7 +5,9 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Primitives;
 
 public sealed class CoordinatorAgentConnectionWorker(
     IConfiguration configuration,
@@ -17,35 +19,130 @@ public sealed class CoordinatorAgentConnectionWorker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var reloadSignal = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
+        {
+            FullMode = BoundedChannelFullMode.DropWrite,
+            SingleReader = true,
+            SingleWriter = false
+        });
+        using var configurationSubscription = ChangeToken.OnChange(
+            configuration.GetReloadToken,
+            () => reloadSignal.Writer.TryWrite(0));
+        var activeConnections = new Dictionary<string, ActiveAgentConnection>(StringComparer.OrdinalIgnoreCase);
+        var hasAppliedConfiguration = false;
+
+        try
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await ApplyConfigurationAsync(activeConnections, stoppingToken);
+                    hasAppliedConfiguration = true;
+                }
+                catch (Exception exception) when (exception is InvalidOperationException or FormatException or ArgumentException)
+                {
+                    if (!hasAppliedConfiguration)
+                        throw;
+
+                    logger.LogError(exception, "The reloaded coordinator agent configuration is invalid; retaining the last working agent connections.");
+                }
+
+                await reloadSignal.Reader.ReadAsync(stoppingToken);
+                while (reloadSignal.Reader.TryRead(out _))
+                {
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            foreach (var connection in activeConnections.Values)
+                connection.Cancellation.Cancel();
+            await Task.WhenAll(activeConnections.Values.Select(connection => connection.Task));
+            foreach (var connection in activeConnections.Values)
+                connection.Cancellation.Dispose();
+        }
+    }
+
+    private async Task ApplyConfigurationAsync(
+        Dictionary<string, ActiveAgentConnection> activeConnections,
+        CancellationToken stoppingToken)
+    {
         var machines = configuration.GetSection("Catalog").Get<CoordinatorCatalogConfiguration>()?.Folders
             .SelectMany(folder => folder.Machines)
             .Where(machine => !string.IsNullOrWhiteSpace(machine.AgentCertificateSha256)
                 || !string.IsNullOrWhiteSpace(machine.AgentCertificateThumbprint))
             .ToArray() ?? [];
-        if (machines.Length == 0)
-        {
-            logger.LogInformation("No machines have an agent certificate configured; agent connections are disabled.");
-            return;
-        }
-
         var clientCertificateSubject = configuration["AgentTransport:CoordinatorClientCertificateSubject"] ?? "";
         var clientCertificateIssuer = configuration["AgentTransport:CoordinatorClientCertificateIssuer"] ?? "";
-        if (string.IsNullOrWhiteSpace(clientCertificateSubject) || string.IsNullOrWhiteSpace(clientCertificateIssuer))
-            throw new InvalidOperationException("AgentTransport:CoordinatorClientCertificateSubject and AgentTransport:CoordinatorClientCertificateIssuer must be configured when agents are enabled.");
-        ValidateMachines(machines);
 
-        using (var selectedCertificate = LoadClientCertificate(clientCertificateSubject, clientCertificateIssuer))
+        if (machines.Length > 0)
         {
+            if (string.IsNullOrWhiteSpace(clientCertificateSubject) || string.IsNullOrWhiteSpace(clientCertificateIssuer))
+                throw new InvalidOperationException("AgentTransport:CoordinatorClientCertificateSubject and AgentTransport:CoordinatorClientCertificateIssuer must be configured when agents are enabled.");
+            ValidateMachines(machines);
+            using var selectedCertificate = LoadClientCertificate(clientCertificateSubject, clientCertificateIssuer);
             logger.LogInformation(
-                "Selected Coordinator client certificate {CertificateSubject} issued by {CertificateIssuer}, valid until {NotAfter}, SHA-256 {Fingerprint}.",
+                "Coordinator client certificate {CertificateSubject} issued by {CertificateIssuer}, valid until {NotAfter}, SHA-256 {Fingerprint} is available.",
                 selectedCertificate.GetNameInfo(X509NameType.SimpleName, forIssuer: false),
                 selectedCertificate.GetNameInfo(X509NameType.SimpleName, forIssuer: true),
                 selectedCertificate.NotAfter,
                 selectedCertificate.GetCertHashString(HashAlgorithmName.SHA256));
         }
-        logger.LogInformation("Starting coordinator-initiated connections to {AgentCount} configured agents.", machines.Length);
-        await Task.WhenAll(machines.Select(machine => RunAgentConnectionAsync(
-            machine, clientCertificateSubject, clientCertificateIssuer, stoppingToken)));
+
+        var desiredConnections = machines.ToDictionary(
+            machine => machine.Id,
+            machine => new AgentConnectionSettings(machine, clientCertificateSubject, clientCertificateIssuer),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (machineId, connection) in activeConnections.ToArray())
+        {
+            if (desiredConnections.TryGetValue(machineId, out var desired)
+                && connection.Settings.Matches(desired))
+                continue;
+
+            logger.LogInformation("Stopping coordinator connection for removed or changed agent {MachineId}.", machineId);
+            activeConnections.Remove(machineId);
+            connection.Cancellation.Cancel();
+            await connection.Task;
+            connection.Cancellation.Dispose();
+            heartbeatStore.Remove(machineId);
+        }
+
+        foreach (var (machineId, settings) in desiredConnections)
+        {
+            if (activeConnections.ContainsKey(machineId))
+                continue;
+
+            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            var task = RunAgentConnectionSafelyAsync(settings, cancellation.Token);
+            activeConnections.Add(machineId, new ActiveAgentConnection(settings, cancellation, task));
+            logger.LogInformation("Started coordinator connection for agent {MachineId} at {AgentHost}:{AgentPort}.",
+                machineId, settings.AgentHost, settings.Machine.AgentPort);
+        }
+
+        if (desiredConnections.Count == 0)
+            logger.LogInformation("No machines have an agent certificate configured; agent connections are disabled.");
+        else
+            logger.LogInformation("Applied coordinator agent configuration for {AgentCount} agents.", desiredConnections.Count);
+    }
+
+    private async Task RunAgentConnectionSafelyAsync(AgentConnectionSettings settings, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await RunAgentConnectionAsync(settings.Machine, settings.ClientCertificateSubject, settings.ClientCertificateIssuer, stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Agent connection worker stopped unexpectedly for machine {MachineId}.", settings.Machine.Id);
+        }
     }
 
     private async Task RunAgentConnectionAsync(
@@ -247,4 +344,26 @@ public sealed class CoordinatorAgentConnectionWorker(
 
     private static string NormalizeFingerprint(string? fingerprint) =>
         new((fingerprint ?? "").Where(Uri.IsHexDigit).ToArray());
+
+    private sealed record AgentConnectionSettings(
+        CoordinatorMachineConfiguration Machine,
+        string ClientCertificateSubject,
+        string ClientCertificateIssuer)
+    {
+        public string AgentHost => string.IsNullOrWhiteSpace(Machine.AgentHost) ? Machine.Host : Machine.AgentHost;
+
+        public bool Matches(AgentConnectionSettings other) =>
+            string.Equals(Machine.Id, other.Machine.Id, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(AgentHost, other.AgentHost, StringComparison.OrdinalIgnoreCase)
+            && Machine.AgentPort == other.Machine.AgentPort
+            && string.Equals(Machine.AgentCertificateSha256, other.Machine.AgentCertificateSha256, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Machine.AgentCertificateThumbprint, other.Machine.AgentCertificateThumbprint, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(ClientCertificateSubject, other.ClientCertificateSubject, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(ClientCertificateIssuer, other.ClientCertificateIssuer, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed record ActiveAgentConnection(
+        AgentConnectionSettings Settings,
+        CancellationTokenSource Cancellation,
+        Task Task);
 }

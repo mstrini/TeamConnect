@@ -9,7 +9,7 @@ public sealed class SessionTab
     public string GatewayHost { get; set; } = "";
     public int GatewayUsageMethod { get; set; } = 2;
     public bool RedirectClipboard { get; set; } = true;
-    public int KeyboardHookMode { get; set; } = 2;
+    public int KeyboardHookMode { get; set; } = 1;
     public object? Content { get; set; }
     public bool IsConnected { get; set; }
     public bool IsConnecting { get; set; }

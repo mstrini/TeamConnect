@@ -821,7 +821,13 @@ public partial class MainWindow : Window
 
     private async void EditBookmark_Click(object sender, RoutedEventArgs e)
     {
-        if (GetBookmarkFromSender(sender) is not { IsCoordinatorManaged: false } current) return;
+        if (GetBookmarkFromSender(sender) is not { } current) return;
+        if (current.IsCoordinatorManaged)
+        {
+            PromptForBookmark(current, readOnly: true);
+            return;
+        }
+
         var updated = PromptForBookmark(current);
         if (updated is null) return;
         var folderChanged = !string.Equals(current.Folder, updated.Folder, StringComparison.OrdinalIgnoreCase);
@@ -902,13 +908,13 @@ public partial class MainWindow : Window
         return dialog.ShowDialog() == true;
     }
 
-    private RdpBookmark? PromptForBookmark(RdpBookmark? existing = null)
+    private RdpBookmark? PromptForBookmark(RdpBookmark? existing = null, bool readOnly = false)
     {
         var workArea = SystemParameters.WorkArea;
         var dialogHeight = Math.Min(860, Math.Floor(workArea.Height * 0.8));
         var dialog = new Window
         {
-            Title = existing is null ? "Add bookmark" : "Edit bookmark",
+            Title = existing is null ? "Add bookmark" : readOnly ? "Shared connection settings" : "Edit bookmark",
             Owner = this,
             Width = 560,
             Height = dialogHeight,
@@ -929,7 +935,7 @@ public partial class MainWindow : Window
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
-        heading.Children.Add(new TextBlock { Text = existing is null ? "Add a connection" : "Edit connection", FontSize = 21, FontWeight = FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = existing is null ? "Add a connection" : readOnly ? "Shared connection settings" : "Edit connection", FontSize = 21, FontWeight = FontWeights.SemiBold });
         heading.Children.Add(new TextBlock { Text = "Connection details and remote desktop options", Foreground = (WpfBrush)FindResource("MutedBrush"), FontSize = 12, Margin = new Thickness(0, 4, 0, 0) });
         grid.Children.Add(heading);
 
@@ -938,18 +944,24 @@ public partial class MainWindow : Window
         Grid.SetRow(scrollViewer, 1);
         grid.Children.Add(scrollViewer);
 
-        var name = new WpfTextBox { Text = existing?.Name ?? "" };
-        var host = new WpfTextBox { Text = existing?.Host ?? HostBox.Text };
-        var username = new WpfTextBox { Text = existing?.Username ?? UsernameBox.Text };
-        var port = new WpfTextBox { Text = (existing?.Port ?? 3389).ToString() };
+        var name = new WpfTextBox { Text = existing?.Name ?? "", IsReadOnly = readOnly };
+        var host = new WpfTextBox { Text = existing?.Host ?? HostBox.Text, IsReadOnly = readOnly };
+        var username = new WpfTextBox { Text = existing?.Username ?? UsernameBox.Text, IsReadOnly = readOnly };
+        var port = new WpfTextBox { Text = (existing?.Port ?? 3389).ToString(), IsReadOnly = readOnly };
         var defaultFolder = !string.IsNullOrWhiteSpace(_selectedBookmarkFolder)
             && _selectedBookmarkFolder != AllFolders
             && !_selectedBookmarkFolder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase)
                 ? _selectedBookmarkFolder
                 : "Favorites";
-        var folder = new WpfComboBox { IsEditable = true, Text = existing?.Folder ?? defaultFolder, ItemsSource = _folders };
-        var gateway = new WpfTextBox { Text = existing?.GatewayHost ?? "" };
-        var gatewayUsage = new WpfComboBox();
+        var folder = new WpfComboBox
+        {
+            IsEditable = true,
+            IsEnabled = !readOnly,
+            Text = readOnly ? existing?.CoordinatorFolderName ?? existing?.Folder ?? defaultFolder : existing?.Folder ?? defaultFolder,
+            ItemsSource = _folders
+        };
+        var gateway = new WpfTextBox { Text = existing?.GatewayHost ?? "", IsReadOnly = readOnly };
+        var gatewayUsage = new WpfComboBox { IsEnabled = !readOnly };
         gatewayUsage.Items.Add(new ComboBoxItem { Content = "Use if direct connection fails", Tag = 1 });
         gatewayUsage.Items.Add(new ComboBoxItem { Content = "Always use gateway", Tag = 2 });
         gatewayUsage.Items.Add(new ComboBoxItem { Content = "Detect automatically", Tag = 3 });
@@ -958,13 +970,14 @@ public partial class MainWindow : Window
         {
             Content = "Share clipboard with the remote PC",
             IsChecked = existing?.RedirectClipboard ?? true,
+            IsEnabled = !readOnly,
             Margin = new Thickness(0, 0, 0, 12)
         };
-        var keyboardMode = new WpfComboBox();
+        var keyboardMode = new WpfComboBox { IsEnabled = !readOnly };
         keyboardMode.Items.Add(new ComboBoxItem { Content = "On this computer", Tag = 0 });
         keyboardMode.Items.Add(new ComboBoxItem { Content = "On the remote computer", Tag = 1 });
         keyboardMode.Items.Add(new ComboBoxItem { Content = "Only when using full screen", Tag = 2 });
-        keyboardMode.SelectedIndex = Math.Clamp(existing?.KeyboardHookMode ?? 2, 0, 2);
+        keyboardMode.SelectedIndex = Math.Clamp(existing?.KeyboardHookMode ?? 1, 0, 2);
 
         AddField(fields, "Display name (optional)", name);
         var hostPortRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
@@ -985,15 +998,24 @@ public partial class MainWindow : Window
         AddField(fields, "Windows key and keyboard shortcuts", keyboardMode);
 
         var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
-        var cancel = new WpfButton { Content = "Cancel", MinWidth = 96, Height = 38, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
-        var save = new WpfButton { Content = "Save bookmark", MinWidth = 130, Height = 38, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(save);
+        var close = new WpfButton { Content = readOnly ? "Close" : "Cancel", MinWidth = 96, Height = 38, IsCancel = true };
+        buttons.Children.Add(close);
+        if (!readOnly)
+        {
+            close.Margin = new Thickness(0, 0, 8, 0);
+            var save = new WpfButton { Content = "Save bookmark", MinWidth = 130, Height = 38, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
+            buttons.Children.Add(save);
+            save.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
+        }
         Grid.SetRow(buttons, 2);
         grid.Children.Add(buttons);
-        save.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
         dialog.Content = grid;
-        dialog.Loaded += (_, _) => { name.Focus(); };
+        dialog.Loaded += (_, _) => { if (readOnly) close.Focus(); else name.Focus(); };
+        if (readOnly)
+        {
+            dialog.ShowDialog();
+            return null;
+        }
         if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(host.Text)) return null;
         if (!int.TryParse(port.Text, out var portNumber) || portNumber is < 1 or > 65535)
         {
@@ -1002,7 +1024,7 @@ public partial class MainWindow : Window
         }
         var folderName = string.IsNullOrWhiteSpace(folder.Text) ? "Favorites" : folder.Text.Trim();
         var selectedGatewayUsage = (gatewayUsage.SelectedItem as ComboBoxItem)?.Tag is int usageMethod ? usageMethod : 2;
-        var selectedKeyboardMode = (keyboardMode.SelectedItem as ComboBoxItem)?.Tag is int mode ? mode : 2;
+        var selectedKeyboardMode = (keyboardMode.SelectedItem as ComboBoxItem)?.Tag is int mode ? mode : 1;
         return new RdpBookmark
         {
             Id = existing?.Id ?? Guid.NewGuid(),
@@ -1685,8 +1707,15 @@ public partial class MainWindow : Window
         if (tile.ContextMenu is null) return;
         foreach (var item in tile.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>())
         {
-            if (item.Header?.ToString() is "Edit…" or "Delete")
+            if (item.Header?.ToString() is "Edit…" or "View settings…")
+            {
+                item.Header = bookmark.IsCoordinatorManaged ? "View settings…" : "Edit…";
+                item.IsEnabled = true;
+            }
+            else if (item.Header?.ToString() == "Delete")
+            {
                 item.IsEnabled = !bookmark.IsCoordinatorManaged;
+            }
         }
     }
 

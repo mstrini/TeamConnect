@@ -137,7 +137,7 @@ public sealed class CoordinatorMachineConfiguration
     public string GatewayHost { get; set; } = "";
     public int GatewayUsageMethod { get; set; } = 2;
     public bool RedirectClipboard { get; set; } = true;
-    public int KeyboardHookMode { get; set; } = 2;
+    public int KeyboardHookMode { get; set; } = 1;
     public string Status { get; set; } = "Unknown";
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";

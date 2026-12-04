@@ -27,7 +27,7 @@
             "GatewayHost": "",
             "GatewayUsageMethod": 2,
             "RedirectClipboard": true,
-            "KeyboardHookMode": 2,
+            "KeyboardHookMode": 1,
             "Status": "Unknown",
             "ConnectedUser": "",
             "ClientName": "",

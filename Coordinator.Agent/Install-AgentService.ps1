@@ -1,6 +1,9 @@
 param(
 	[Parameter(Mandatory = $true)]
-	[string]$PublishedDirectory
+	[string]$PublishedDirectory,
+
+	[ValidateSet('LocalService', 'NetworkService', 'LocalSystem')]
+	[string]$ServiceAccount = 'LocalService'
 )
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -28,6 +31,18 @@ if (-not (Test-Path $configPath)) {
 	Copy-Item $exampleConfigPath $configPath
 	throw "Created a new configuration template at $configPath. Configure the machine ID, certificates, and coordinator IP, then rerun this installer. The legacy EasyConnect configuration was left untouched."
 }
+
+$serviceIdentity = switch ($ServiceAccount) {
+	'LocalService' { 'NT AUTHORITY\LocalService' }
+	'NetworkService' { 'NT AUTHORITY\NetworkService' }
+	'LocalSystem' { 'LocalSystem' }
+}
+$serviceAccountSid = switch ($ServiceAccount) {
+	'LocalService' { 'S-1-5-19' }
+	'NetworkService' { 'S-1-5-20' }
+	'LocalSystem' { 'S-1-5-18' }
+}
+$serviceIdentity = ([System.Security.Principal.SecurityIdentifier]::new($serviceAccountSid)).Translate([System.Security.Principal.NTAccount]).Value
 
 $configuration = Get-Content -Path $configPath -Raw | ConvertFrom-Json
 $agentSettings = $configuration.Agent
@@ -58,7 +73,7 @@ foreach ($address in $allowedAddresses) {
 	}
 }
 
-& icacls.exe $configPath /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' | Out-Null
+& icacls.exe $configPath /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' ("*{0}:(R)" -f $serviceAccountSid) | Out-Null
 if ($LASTEXITCODE -ne 0) {
 	throw 'Could not restrict the agent configuration file permissions.'
 }
@@ -75,7 +90,7 @@ if ([string]::IsNullOrWhiteSpace($configuredLogDirectory)) {
 	}
 }
 New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
-& icacls.exe $logDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
+& icacls.exe $logDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' ("*{0}:(OI)(CI)(M)" -f $serviceAccountSid) | Out-Null
 if ($LASTEXITCODE -ne 0) {
 	throw 'Could not restrict the agent log directory permissions.'
 }
@@ -105,11 +120,12 @@ if ($null -eq $service) {
 		-Description 'Reports local RDP session status to the TeamConnect Coordinator.' `
 		-BinaryPathName ('"{0}"' -f $servicePath) `
 		-StartupType Automatic | Out-Null
-} else {
-	& sc.exe config $serviceName binPath= ('"{0}"' -f $servicePath) start= auto DisplayName= 'TeamConnect Coordinator Agent' | Out-Null
-	if ($LASTEXITCODE -ne 0) {
-		throw 'Could not update the TeamConnect Coordinator Agent service.'
-	}
+}
+
+$serviceConfigurationOutput = & sc.exe config $serviceName binPath= ('"{0}"' -f $servicePath) start= auto obj= $serviceIdentity DisplayName= 'TeamConnect Coordinator Agent' 2>&1
+if ($LASTEXITCODE -ne 0) {
+	$serviceConfigurationError = $serviceConfigurationOutput -join [Environment]::NewLine
+	throw "Could not configure the TeamConnect Coordinator Agent service to run as $serviceIdentity (exit code $LASTEXITCODE). $serviceConfigurationError"
 }
 
 if ($null -ne $legacyService) {
@@ -120,4 +136,5 @@ if ($null -ne $legacyService) {
 }
 
 Start-Service -Name $serviceName
-Get-Service -Name $serviceName | Select-Object Name, Status, StartType
+Write-Warning "Ensure $serviceIdentity has read access to the Agent certificate's private key in Local Computer\Personal; Windows certificate private-key permissions are not changed by this installer."
+Get-CimInstance Win32_Service -Filter "Name='$serviceName'" | Select-Object Name, StartName, State, StartMode

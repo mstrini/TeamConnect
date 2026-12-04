@@ -18,6 +18,8 @@ public sealed class CoordinatorAgentHeartbeatStore
     public void Update(CoordinatorAgentHeartbeat heartbeat, DateTimeOffset receivedAt) =>
         _heartbeats[heartbeat.MachineId] = (heartbeat, receivedAt);
 
+    public void Remove(string machineId) => _heartbeats.TryRemove(machineId, out _);
+
     public CoordinatorAgentHeartbeat? GetLive(string machineId, DateTimeOffset now)
     {
         if (_heartbeats.TryGetValue(machineId, out var stored)
