@@ -260,7 +260,9 @@ public partial class MainWindow : Window, IInterTabClient
         };
         DragablzItem.SetIsCustomThumb(dragThumb, true);
 
-        var header = new Grid();
+        // Transparent background keeps the header hit-testable: Dragablz disables the drag thumb on right-click,
+        // so without it the click would fall through to the tab border and the context menu would never open.
+        var header = new Grid { Background = WpfBrushes.Transparent };
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(dragThumb);
@@ -684,14 +686,37 @@ public partial class MainWindow : Window, IInterTabClient
     private void SessionsTabs_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Middle) return;
-        var source = e.OriginalSource as DependencyObject;
-        while (source is not null and not TabItem)
-            source = source is Visual ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
-        if (source is TabItem { Tag: SessionTab tab })
+        if (FindTabItem(e.OriginalSource as DependencyObject) is { Tag: SessionTab tab })
         {
             e.Handled = true;
-            RemoveSession(tab);
+            tab.OwnerWindow.RemoveSession(tab);
         }
+    }
+
+    // Dragablz renders a TabItem's header inside a DragablzItem, so the TabItem itself is not a visual ancestor
+    // of the clicked element: resolve it via the header's logical parent or the DragablzItem's content.
+    private static TabItem? FindTabItem(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            switch (source)
+            {
+                case TabItem tabItem:
+                    return tabItem;
+                case DragablzItem { Content: TabItem tabItem }:
+                    return tabItem;
+                case DragablzItem { DataContext: TabItem tabItem }:
+                    return tabItem;
+                case FrameworkElement { Parent: TabItem tabItem }:
+                    return tabItem;
+                case DragablzItem or DragablzItemsControl:
+                    return null;
+            }
+            source = source is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(source)
+                : LogicalTreeHelper.GetParent(source);
+        }
+        return null;
     }
 
     private void ResizeRdpHost(RdpActiveXHost rdpHost, WindowsFormsHost hostView)
