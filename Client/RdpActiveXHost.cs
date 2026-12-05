@@ -206,6 +206,8 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         AdvancedSettings9.AuthenticationLevel = 2;
         AdvancedSettings9.SmartSizing = false;
         AdvancedSettings9.RedirectClipboard = redirectClipboard;
+        // Keyboard input goes to the session right after connecting, without clicking into it first.
+        AdvancedSettings9.GrabFocusOnConnect = true;
         _keyboardHookPreference = Math.Clamp(keyboardHookMode, 0, 2);
         _isFullScreen = false;
         ApplyKeyboardHookMode();

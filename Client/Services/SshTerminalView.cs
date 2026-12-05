@@ -79,6 +79,8 @@ internal sealed class SshTerminalView : Grid, IDisposable
 
     public void FocusTerminal()
     {
+        // While WebView2 is still starting, the "ready" message focuses the terminal if its tab is visible.
+        if (!_pageReady) return;
         _webView.Focus();
         Post(new { type = "focus" });
     }
@@ -135,6 +137,9 @@ internal sealed class SshTerminalView : Grid, IDisposable
                 ReadSize(message);
                 _pageReady = true;
                 StartProcess();
+                // A new terminal in the visible tab gets the keyboard, so a password prompt can be answered right away.
+                if (IsVisible)
+                    FocusTerminal();
                 break;
             case "resize":
                 ReadSize(message);

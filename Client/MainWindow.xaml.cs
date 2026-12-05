@@ -761,8 +761,23 @@ public partial class MainWindow : Window, IInterTabClient
         {
             UpdateSummary();
             UpdateSessionContentMargin();
-            if (SessionsTabs.SelectedItem is TabItem { Tag: SessionTab { Content: SshTerminalView terminal } })
-                Dispatcher.BeginInvoke(DispatcherPriority.Input, terminal.FocusTerminal);
+            if (SessionsTabs.SelectedItem is TabItem { Tag: SessionTab tab })
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, () => FocusSessionContent(tab));
+        }
+    }
+
+    /// <summary>Puts the keyboard focus into the tab's terminal or remote desktop, so typing goes there right away.</summary>
+    private static void FocusSessionContent(SessionTab tab)
+    {
+        switch (tab.Content)
+        {
+            case SshTerminalView terminal:
+                terminal.FocusTerminal();
+                break;
+            case WindowsFormsHost { Child: RdpActiveXHost ax } host when ax.IsHandleCreated:
+                host.Focus();
+                ax.Focus();
+                break;
         }
     }
 
