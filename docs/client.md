@@ -64,7 +64,7 @@ An SSH terminal opens as a tab like a remote desktop. TeamConnect runs the Windo
 - **User** and **port** are optional; empty user and port 22 leave them to your SSH config.
 - **SSH jump host** connects through a bastion (`ssh -J`).
 
-In the terminal, **Ctrl+C** copies when text is selected (otherwise it interrupts the program), **Ctrl+V** or **Ctrl+Shift+V** pastes, and a right-click copies the selection or pastes. **F11** switches to full screen. When the connection ends, the terminal stays open with its output; press **Enter** to reconnect. Several terminals to the same host are fine, so TeamConnect does not ask about already open SSH tabs.
+In the terminal, **Ctrl+C** copies when text is selected (otherwise it interrupts the program), **Ctrl+V** or **Ctrl+Shift+V** pastes, and a right-click copies the selection or pastes. **F11** switches to full screen. **Ctrl+mouse wheel** or **Ctrl+Plus/Minus** changes the font size, **Ctrl+0** resets it; the size is kept for new terminals. When the connection ends, the terminal stays open with its output; press **Enter** to reconnect. Several terminals to the same host are fine, so TeamConnect does not ask about already open SSH tabs.
 
 The terminal needs the Microsoft Edge WebView2 Runtime, which is part of current Windows 10 and 11.
 
