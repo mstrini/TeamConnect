@@ -10,6 +10,8 @@ public sealed class SessionTab
     public int GatewayUsageMethod { get; set; } = 2;
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 1;
+    public string SshJumpHost { get; set; } = "";
+    internal Services.SshTunnelLease? TunnelLease { get; set; }
     public object? Content { get; set; }
     public bool IsConnected { get; set; }
     public bool IsConnecting { get; set; }

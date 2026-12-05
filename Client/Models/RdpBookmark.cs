@@ -16,6 +16,10 @@ public sealed class RdpBookmark
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 1;
     public List<string> Tags { get; set; } = [];
+    /// <summary>Optional ssh destination (alias from ~/.ssh/config, user@host or ssh://user@host:port) used as jump host.</summary>
+    public string SshJumpHost { get; set; } = "";
+    [JsonIgnore]
+    public bool HasSshJumpHost => !string.IsNullOrWhiteSpace(SshJumpHost);
     [JsonIgnore]
     public bool HasTags => Tags is { Count: > 0 };
     [JsonIgnore]

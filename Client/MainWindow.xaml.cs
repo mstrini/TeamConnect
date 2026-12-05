@@ -122,6 +122,7 @@ public partial class MainWindow : Window, IInterTabClient
             foreach (var bookmark in await _bookmarkStore.LoadAsync())
             {
                 bookmark.Tags = RdpBookmark.NormalizeTags(bookmark.Tags);
+                bookmark.SshJumpHost = SshTunnel.ValidateDestination(bookmark.SshJumpHost ?? "") is null ? bookmark.SshJumpHost!.Trim() : "";
                 _bookmarks.Add(bookmark);
                 EnsureFolderExists(bookmark.Folder);
             }
@@ -353,6 +354,7 @@ public partial class MainWindow : Window, IInterTabClient
             tab.GatewayUsageMethod = selectedBookmark.GatewayUsageMethod;
             tab.RedirectClipboard = selectedBookmark.RedirectClipboard;
             tab.KeyboardHookMode = selectedBookmark.KeyboardHookMode;
+            tab.SshJumpHost = selectedBookmark.SshJumpHost;
         }
         await StartSessionAsync(tab, password);
         await SaveBookmarkForConnectionAsync(tab);
@@ -369,11 +371,50 @@ public partial class MainWindow : Window, IInterTabClient
         var host = tab.Host;
         var port = tab.Port;
         var username = tab.Username;
-        var endpointHost = string.IsNullOrWhiteSpace(tab.GatewayHost) ? host : tab.GatewayHost;
-        var endpointPort = string.IsNullOrWhiteSpace(tab.GatewayHost) ? port : 443;
+        var jumpHost = tab.SshJumpHost.Trim();
+        // With an SSH jump host, RDP connects to the local end of the tunnel; RD Gateway is not used.
+        var gatewayHost = jumpHost.Length > 0 ? "" : tab.GatewayHost;
+        var rdpHost = host;
+        var rdpPort = port;
         tab.OwnerWindow.SetSessionConnected(tab, false);
+        tab.TunnelLease?.Dispose();
+        tab.TunnelLease = null;
+        if (jumpHost.Length > 0)
+        {
+            tab.OwnerWindow.SetSessionContent(tab, MakeConnectionPlaceholder("Opening SSH tunnel…", $"Through {jumpHost} to {host}:{port}", "Connecting"));
+            tab.OwnerWindow.StatusText.Text = $"Opening SSH tunnel through {jumpHost}…";
+            try
+            {
+                tab.TunnelLease = await OpenSshTunnelAsync(jumpHost, host, port);
+            }
+            catch (SshTunnelException ex)
+            {
+                tab.IsConnecting = false;
+                var detail = ex.Details.Length > 0 && !ex.Message.Contains(ex.Details, StringComparison.Ordinal) ? $"{ex.Message}\n\n{ex.Details}" : ex.Message;
+                tab.OwnerWindow.SetSessionContent(tab, tab.OwnerWindow.MakeConnectionPlaceholder("SSH tunnel failed", detail, "Unavailable", tab));
+                tab.OwnerWindow.StatusText.Text = $"SSH tunnel through {jumpHost} failed: {ex.Message}";
+                tab.OwnerWindow.UpdateSessionContentMargin();
+                tab.OwnerWindow.UpdateSummary();
+                return;
+            }
+            if (tab.TunnelLease is null)
+            {
+                tab.IsConnecting = false;
+                tab.OwnerWindow.SetSessionContent(tab, tab.OwnerWindow.MakeConnectionPlaceholder("Connection cancelled", $"The SSH tunnel through {jumpHost} was not opened.", "Disconnected", tab));
+                tab.OwnerWindow.StatusText.Text = "SSH tunnel cancelled.";
+                tab.OwnerWindow.UpdateSessionContentMargin();
+                tab.OwnerWindow.UpdateSummary();
+                return;
+            }
+            rdpHost = "127.0.0.1";
+            rdpPort = tab.TunnelLease.LocalPort;
+            if (tab.TunnelLease.Reused)
+                tab.OwnerWindow.StatusText.Text = $"Using the open SSH tunnel through {jumpHost}…";
+        }
+        var endpointHost = string.IsNullOrWhiteSpace(gatewayHost) ? rdpHost : gatewayHost;
+        var endpointPort = string.IsNullOrWhiteSpace(gatewayHost) ? rdpPort : 443;
         tab.OwnerWindow.SetSessionContent(tab, MakeConnectionPlaceholder("Checking RDP service…", $"Testing {endpointHost}:{endpointPort}", "Connecting"));
-        tab.OwnerWindow.StatusText.Text = string.IsNullOrWhiteSpace(tab.GatewayHost)
+        tab.OwnerWindow.StatusText.Text = string.IsNullOrWhiteSpace(gatewayHost)
             ? $"Checking RDP availability on {endpointHost}:{endpointPort}…"
             : $"Checking RD Gateway availability on {endpointHost}:{endpointPort}…";
 
@@ -408,7 +449,7 @@ public partial class MainWindow : Window, IInterTabClient
                 }
             }
             tab.Username = username;
-            ax.ConnectTo(host, port, username, password, Math.Max(640, ax.Width), Math.Max(480, ax.Height), tab.GatewayHost, tab.GatewayUsageMethod, tab.RedirectClipboard, tab.KeyboardHookMode);
+            ax.ConnectTo(rdpHost, rdpPort, username, password, Math.Max(640, ax.Width), Math.Max(480, ax.Height), gatewayHost, tab.GatewayUsageMethod, tab.RedirectClipboard, tab.KeyboardHookMode);
             PasswordBox.Clear();
 
             var watcher = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -483,6 +524,36 @@ public partial class MainWindow : Window, IInterTabClient
         }
     }
 
+    /// <summary>
+    /// Gets a tunnel through the jump host from the shared pool. A new tunnel also forwards every other bookmarked
+    /// target behind the same jump host, so connecting to those later reuses it without another passphrase.
+    /// Returns null when the user declines the SSH window.
+    /// </summary>
+    private Task<SshTunnelLease?> OpenSshTunnelAsync(string jumpHost, string targetHost, int targetPort)
+    {
+        var otherTargets = _bookmarks
+            .Where(bookmark => !bookmark.IsCoordinatorManaged
+                && string.Equals(bookmark.SshJumpHost.Trim(), jumpHost, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(bookmark.Host)
+                && bookmark.Port is > 0 and <= 65535)
+            .Select(bookmark => SshForwardTarget.Create(bookmark.Host, bookmark.Port))
+            .ToList();
+        return SshTunnelPool.AcquireAsync(jumpHost, SshForwardTarget.Create(targetHost, targetPort), otherTargets, () =>
+        {
+            var answer = WpfMessageBox.Show(this,
+                $"SSH needs your key passphrase or a confirmation of the jump host's identity ({jumpHost}).\n\n" +
+                "An SSH window will open: enter the passphrase there promptly (the jump host only waits a limited time), and on the first connection compare and confirm the host key.\n\n" +
+                "Keep that window open: it carries the tunnel for all your connections through this jump host. " +
+                $"TeamConnect closes it {SshTunnelPool.IdleTimeout.TotalMinutes:0} minutes after the last of these connections has ended.\n\n" +
+                "Tip: load your key once into the Windows ssh-agent (ssh-add) to connect without this window.",
+                "SSH jump host", MessageBoxButton.OKCancel, MessageBoxImage.Information);
+            if (answer != MessageBoxResult.OK)
+                return false;
+            StatusText.Text = $"Waiting for the SSH window ({jumpHost})…";
+            return true;
+        });
+    }
+
     private async Task ReconnectSessionAsync(SessionTab tab)
     {
         StatusText.Text = $"Reconnecting to {tab.Host}…";
@@ -501,7 +572,8 @@ public partial class MainWindow : Window, IInterTabClient
             GatewayHost = tab.GatewayHost,
             GatewayUsageMethod = tab.GatewayUsageMethod,
             RedirectClipboard = tab.RedirectClipboard,
-            KeyboardHookMode = tab.KeyboardHookMode
+            KeyboardHookMode = tab.KeyboardHookMode,
+            SshJumpHost = tab.SshJumpHost
         };
         _bookmarks.Add(bookmark);
         EnsureFolderExists(bookmark.Folder);
@@ -515,7 +587,8 @@ public partial class MainWindow : Window, IInterTabClient
         && string.Equals(bookmark.GatewayHost, session.GatewayHost, StringComparison.OrdinalIgnoreCase)
         && bookmark.GatewayUsageMethod == session.GatewayUsageMethod
         && bookmark.RedirectClipboard == session.RedirectClipboard
-        && bookmark.KeyboardHookMode == session.KeyboardHookMode;
+        && bookmark.KeyboardHookMode == session.KeyboardHookMode
+        && string.Equals(bookmark.SshJumpHost, session.SshJumpHost, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsSameConnectionProfile(RdpBookmark left, RdpBookmark right) =>
         string.Equals(left.Host, right.Host, StringComparison.OrdinalIgnoreCase)
@@ -524,7 +597,8 @@ public partial class MainWindow : Window, IInterTabClient
         && string.Equals(left.GatewayHost, right.GatewayHost, StringComparison.OrdinalIgnoreCase)
         && left.GatewayUsageMethod == right.GatewayUsageMethod
         && left.RedirectClipboard == right.RedirectClipboard
-        && left.KeyboardHookMode == right.KeyboardHookMode;
+        && left.KeyboardHookMode == right.KeyboardHookMode
+        && string.Equals(left.SshJumpHost, right.SshJumpHost, StringComparison.OrdinalIgnoreCase);
 
     private FrameworkElement MakeConnectionPlaceholder(string title, string detail, string status, SessionTab? reconnectTab = null)
     {
@@ -1045,6 +1119,8 @@ public partial class MainWindow : Window, IInterTabClient
             if (tab.Content is WindowsFormsHost host) host.Dispose();
         }
         catch { /* Best-effort ActiveX teardown during tab close/window shutdown. */ }
+        tab.TunnelLease?.Dispose();
+        tab.TunnelLease = null;
         tab.Content = null;
         SetSessionConnected(tab, false);
     }
@@ -1093,6 +1169,7 @@ public partial class MainWindow : Window, IInterTabClient
         current.RedirectClipboard = updated.RedirectClipboard;
         current.KeyboardHookMode = updated.KeyboardHookMode;
         current.Tags = updated.Tags;
+        current.SshJumpHost = updated.SshJumpHost;
         EnsureFolderExists(current.Folder);
         RefreshFolderTree();
         UpdateBookmarkView();
@@ -1452,6 +1529,14 @@ public partial class MainWindow : Window, IInterTabClient
             IsReadOnly = readOnly,
             ToolTip = $"Separate tags with commas, e.g. \"build, windows 11, gpu\". Up to {RdpBookmark.MaximumTagCount} tags."
         };
+        var sshJumpHost = new WpfTextBox
+        {
+            Text = existing?.SshJumpHost ?? "",
+            IsReadOnly = readOnly,
+            ToolTip = "Optional. An ssh destination: a host alias from your ~/.ssh/config, user@host or ssh://user@host:port.\n" +
+                "TeamConnect opens an SSH tunnel through it to \"Computer / host\" and the RDP port (use the address as seen from the jump host).\n" +
+                "The RD Gateway is not used for such connections."
+        };
         var gateway = new WpfTextBox { Text = existing?.GatewayHost ?? "", IsReadOnly = readOnly };
         var gatewayUsage = new WpfComboBox { IsEnabled = !readOnly };
         gatewayUsage.Items.Add(new ComboBoxItem { Content = "Use if direct connection fails", Tag = 1 });
@@ -1485,6 +1570,7 @@ public partial class MainWindow : Window, IInterTabClient
         AddField(fields, "Windows username", username);
         AddField(fields, "Folder", folder);
         AddField(fields, readOnly ? "Tags" : "Tags (comma-separated, optional)", tags);
+        AddField(fields, "SSH jump host (optional, e.g. a host alias from your SSH config)", sshJumpHost);
         AddField(fields, "RD Gateway (leave blank to disable)", gateway);
         AddField(fields, "RD Gateway usage", gatewayUsage);
         fields.Children.Add(clipboard);
@@ -1515,6 +1601,12 @@ public partial class MainWindow : Window, IInterTabClient
             WpfMessageBox.Show(this, "Enter a valid TCP port from 1 to 65535.", "Invalid port", MessageBoxButton.OK, MessageBoxImage.Warning);
             return null;
         }
+        var jumpHostText = sshJumpHost.Text.Trim();
+        if (jumpHostText.Length > 0 && SshTunnel.ValidateDestination(jumpHostText) is { } jumpHostError)
+        {
+            WpfMessageBox.Show(this, jumpHostError, "Invalid SSH jump host", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return null;
+        }
         var folderName = string.IsNullOrWhiteSpace(folder.Text) ? "Favorites" : folder.Text.Trim();
         var selectedGatewayUsage = (gatewayUsage.SelectedItem as ComboBoxItem)?.Tag is int usageMethod ? usageMethod : 2;
         var selectedKeyboardMode = (keyboardMode.SelectedItem as ComboBoxItem)?.Tag is int mode ? mode : 1;
@@ -1530,7 +1622,8 @@ public partial class MainWindow : Window, IInterTabClient
             GatewayUsageMethod = selectedGatewayUsage,
             RedirectClipboard = clipboard.IsChecked == true,
             KeyboardHookMode = selectedKeyboardMode,
-            Tags = RdpBookmark.ParseTags(tags.Text)
+            Tags = RdpBookmark.ParseTags(tags.Text),
+            SshJumpHost = jumpHostText
         };
     }
 
@@ -1869,7 +1962,8 @@ public partial class MainWindow : Window, IInterTabClient
         GatewayUsageMethod = source.GatewayUsageMethod,
         RedirectClipboard = source.RedirectClipboard,
         KeyboardHookMode = source.KeyboardHookMode,
-        Tags = [.. source.Tags]
+        Tags = [.. source.Tags],
+        SshJumpHost = source.SshJumpHost
     };
 
     private static RdpBookmark? FindBookmarkFromSource(DependencyObject? source)
@@ -2169,6 +2263,7 @@ public partial class MainWindow : Window, IInterTabClient
                 bookmark.GatewayUsageMethod = Math.Clamp(bookmark.GatewayUsageMethod, 0, 3);
                 bookmark.KeyboardHookMode = Math.Clamp(bookmark.KeyboardHookMode, 0, 2);
                 bookmark.Tags = RdpBookmark.NormalizeTags(bookmark.Tags);
+                bookmark.SshJumpHost = SshTunnel.ValidateDestination(bookmark.SshJumpHost ?? "") is null ? bookmark.SshJumpHost!.Trim() : "";
                 EnsureFolderExists(bookmark.Folder);
                 bookmark.Order = Math.Max(bookmark.Order, _bookmarks.Where(existing => string.Equals(existing.Folder, bookmark.Folder, StringComparison.OrdinalIgnoreCase)).Select(existing => existing.Order).DefaultIfEmpty(-1).Max() + 1);
                 _bookmarks.Add(bookmark);
