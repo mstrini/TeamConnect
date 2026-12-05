@@ -1,0 +1,80 @@
+# TeamConnect user guide
+
+[← Back to overview](../README.md)
+
+## Installation and updates
+
+`TeamConnect.Client-win-Setup.exe` from the [latest release](https://github.com/mstrini/TeamConnect/releases/latest) installs the client for the current user into `%LocalAppData%\TeamConnect.Client`. It needs no administrator rights and creates Start menu and desktop shortcuts. The client is self-contained for Windows x64; only the Windows Remote Desktop components, which are part of Windows, are required. Uninstall via **Settings → Apps**; your bookmarks and settings in `%LocalAppData%\TeamConnect` are kept.
+
+`TeamConnect.Client-win-Portable.zip` is the same client without installation: extract it anywhere and run `TeamConnect.exe`. It updates itself as well.
+
+The client checks the GitHub releases at startup and every four hours. When a newer version is available, an **Update** button appears in the title bar. Clicking it downloads the update, saves your bookmarks and restarts TeamConnect. Stable installations only receive stable releases; installations of a pre-release also receive newer pre-releases. The check needs `github.com` to be reachable.
+
+## Connecting
+
+Enter a computer name or IP address, optionally a user name and a password, and click **Connect**. The password is used for this session only and never stored. If it is left empty, TeamConnect uses credentials saved in the Windows Credential Manager for `TERMSRV/<host>` (for example via `cmdkey /add:TERMSRV/<host> /user:<user> /pass`), otherwise Windows asks.
+
+Each connection opens as a tab:
+
+- **Drag** a tab out of the window to give it its own window, or between windows.
+- **F11** or the tab's context menu switches to full screen; **Esc** or F11 leaves it.
+- **Middle-click** a tab to close it.
+- If the RDP session ends, the tab shows a **Reconnect** button.
+- If a connection to the same host, port, RD Gateway and SSH jump host is already open in a tab, TeamConnect asks whether to **go to that tab** or **connect again**. The user name is not compared, so the dialog shows who the open tab is signed in as.
+
+## Bookmarks and folders
+
+Connections are saved as bookmark tiles. **+ Add** creates one; right-click a tile to connect, edit or delete it. Tiles can be dragged to another folder; **Ctrl+drag** copies. **+ Folder** adds a folder.
+
+Per bookmark you can set the port, an RD Gateway, clipboard redirection, keyboard handling (where Windows key combinations go), tags and an SSH jump host.
+
+**Import JSON / RDP** reads `.rdp` files or a TeamConnect JSON export; **Export** writes all bookmarks to JSON. Your data lives in `%LocalAppData%\TeamConnect` (`Bookmarks.json`, `Folders.json`). If one of these files ever cannot be read, TeamConnect keeps a copy named `….unreadable-<date>` next to it before anything can overwrite it, and tells you about it.
+
+## Tags and search
+
+Tags are short labels such as `prod`, `office` or `windows 11`, shown as small chips on the tiles. Enter them comma-separated in the bookmark dialog (up to 12 per bookmark). Shared desktops get their tags from the Coordinator.
+
+The search box above the folders filters all tiles:
+
+- Several words must all match (name, host, user, folder or tag).
+- `#tag` matches tags only, e.g. `#prod`. Spaces in tags can be left out: `#windows11`.
+- Clicking a tag on a tile adds it to the search.
+
+## Shared desktops
+
+If your team runs a Coordinator, click **Coordinator** and enter its address. Shared desktops then appear under **Shared by coordinator**, in the folders your Windows account is allowed to see. Each tile shows the current status: **Available**, **In use** (by whom, from which computer, for how long, idle time), **Reserved** with a note, or **Offline**.
+
+Right before you connect, TeamConnect asks the Coordinator for the live status of that desktop. You get a warning, and connect only after confirming, if:
+
+- someone else is connected (connecting would usually disconnect them),
+- someone else started connecting within the last two minutes,
+- a reservation note is set.
+
+Right-click a shared desktop and choose **Reservation message…** to leave a note for others, e.g. "Running tests until 3 pm". It is shown on the tile and in the warning; it does not lock the desktop.
+
+The Coordinator only shares status. Your RDP connection still goes directly to the desktop, with your own credentials.
+
+## SSH jump hosts
+
+Some desktops are only reachable through an SSH jump host (bastion) that allows port forwarding. TeamConnect can open the tunnel for you:
+
+1. Set up SSH as usual, ideally with a host entry in `%USERPROFILE%\.ssh\config` that names the jump host, user and key file.
+2. In the bookmark, set **SSH jump host** to that host alias (or `user@host`, or `ssh://user@host:port`).
+3. Set **Computer** and **port** to the desktop as seen from the jump host, e.g. its internal IP and `3389`.
+
+When connecting, TeamConnect starts the Windows OpenSSH client (`ssh.exe`) and connects RDP through a local tunnel. Your SSH config, keys, `known_hosts` and ssh-agent are used unchanged, host keys are always verified, and TeamConnect never stores keys or passphrases.
+
+- **Passphrase:** if ssh needs your key passphrase, or the first-time confirmation of the jump host's key, TeamConnect opens an SSH window for it. Enter the passphrase promptly, since jump hosts only wait a limited time. Keep the window open; it carries the tunnel. To avoid that window, load your key into the Windows ssh-agent once (`ssh-add <keyfile>`); the *OpenSSH Authentication Agent* service must be running.
+- **One login for all tabs:** one SSH connection per jump host is shared by all tabs. It forwards every bookmarked desktop behind that jump host, so only the first connection asks for the passphrase. It stays open while a tab uses it and closes 10 minutes after the last one ends. A bookmark added later behind the same jump host needs one new login.
+- **Security:** each forward listens on a free port on `127.0.0.1` only, so other computers cannot use it. The tunnel also ends when TeamConnect exits.
+- **Notes:** RD Gateway settings are ignored for jump host connections. RDP may show a certificate warning because it connects to `127.0.0.1`. Jump hosts are available for your own bookmarks, not for shared desktops.
+
+## Troubleshooting
+
+| Problem | What to check |
+| --- | --- |
+| "RDP endpoint did not respond" | Is the computer on and reachable from your network, and is Remote Desktop enabled? |
+| Windows does not offer to save the password | Usually a policy set by your administrator (for example for computers outside the domain). Enter the password per session. |
+| "SSH jump host did not respond" | The jump host is often reachable only from certain networks, e.g. the company network. |
+| "Host key has CHANGED" | TeamConnect will not connect. Check with your administrator before changing `known_hosts`. |
+| Shared desktops are missing | Is the Coordinator address right, and is your Windows account a member of the allowed group? |

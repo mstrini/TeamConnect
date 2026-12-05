@@ -77,7 +77,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path artifacts/Install -Force | Out-Null
           New-Item -ItemType Directory -Path artifacts/Install/scripts -Force | Out-Null
-          Copy-Item README.md artifacts/Install/README.md
+          Copy-Item docs/server-setup.md artifacts/Install/README.md
           Copy-Item scripts/New-TeamConnectPreviewCertificates.ps1 artifacts/Install/scripts/New-TeamConnectPreviewCertificates.ps1
 
       - name: Publish Windows agent

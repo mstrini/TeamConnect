@@ -58,7 +58,9 @@ public partial class App : System.Windows.Application
     {
         var useLightTheme = false;
         using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-        if (key?.GetValue("AppsUseLightTheme") is int setting)
+        if (Environment.GetEnvironmentVariable("TEAMCONNECT_THEME") is { } forcedTheme && forcedTheme.Trim().ToLowerInvariant() is "light" or "dark")
+            useLightTheme = forcedTheme.Trim().Equals("light", StringComparison.OrdinalIgnoreCase);
+        else if (key?.GetValue("AppsUseLightTheme") is int setting)
             useLightTheme = setting != 0;
 
         var palette = useLightTheme ? LightPalette : DarkPalette;
