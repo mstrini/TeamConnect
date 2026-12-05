@@ -157,17 +157,34 @@ internal sealed class PseudoConsoleProcess : IDisposable
         catch (ObjectDisposedException)
         {
         }
+        catch (Exception ex)
+        {
+            // Never let the reader thread take TeamConnect down.
+            System.Diagnostics.Debug.WriteLine($"Terminal output reader failed: {ex}");
+        }
     }
 
     private void WaitForExit()
     {
-        WaitForSingleObject(_processHandle, uint.MaxValue);
-        var exitCode = GetExitCodeProcess(_processHandle, out var code) ? (int)code : -1;
-        // Give the reader a moment for the last output, then close the console so the reader sees the end.
-        Thread.Sleep(150);
-        ClosePseudoConsoleOnce();
-        if (!_disposed)
-            Exited?.Invoke(exitCode);
+        // Runs on its own thread: an exception here would end TeamConnect, so nothing may escape.
+        // Dispose (closing the tab) releases the process handle concurrently; a released handle just means "closed".
+        try
+        {
+            WaitForSingleObject(_processHandle, uint.MaxValue);
+            var exitCode = GetExitCodeProcess(_processHandle, out var code) ? (int)code : -1;
+            // Give the reader a moment for the last output, then close the console so the reader sees the end.
+            Thread.Sleep(150);
+            ClosePseudoConsoleOnce();
+            if (!_disposed)
+                Exited?.Invoke(exitCode);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Terminal exit watcher failed: {ex}");
+        }
     }
 
     private void ClosePseudoConsoleOnce()
@@ -195,10 +212,17 @@ internal sealed class PseudoConsoleProcess : IDisposable
         // ClosePseudoConsole can block until output is drained; never do that on the UI thread.
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            ClosePseudoConsoleOnce();
-            _input.Dispose();
-            _output.Dispose();
-            _processHandle.Dispose();
+            try
+            {
+                ClosePseudoConsoleOnce();
+                _input.Dispose();
+                _output.Dispose();
+                _processHandle.Dispose();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Terminal cleanup failed: {ex}");
+            }
         });
     }
 
