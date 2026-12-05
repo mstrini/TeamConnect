@@ -125,6 +125,12 @@
       case "paste": term.paste(message.data); break;
       case "focus": term.focus(); break;
       case "fit": fitAndReport(); break;
+      case "theme": {
+        const theme = themes[message.name === "light" ? "light" : "dark"];
+        term.options.theme = theme;
+        document.body.style.background = theme.background;
+        break;
+      }
     }
   });
 

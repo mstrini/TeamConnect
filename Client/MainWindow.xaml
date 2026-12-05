@@ -152,6 +152,15 @@
                     <Button x:Name="MaximizeButton" Content="□" Padding="10,3" Margin="2,0" ToolTip="Maximize" Click="Maximize_Click" Background="Transparent" BorderThickness="0" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                     <Button Content="×" Padding="11,3" Margin="2,0" ToolTip="Close" Click="CloseWindow_Click" Background="Transparent" BorderThickness="0" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                 </StackPanel>
+                <Button x:Name="ThemeButton" DockPanel.Dock="Right" Padding="9,5" Margin="2,0" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource MutedBrush}" Background="Transparent" BorderThickness="0" Click="ThemeButton_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem x:Name="ThemeSystemItem" Header="Use Windows setting" IsCheckable="True" Tag="System" Click="ThemeMenuItem_Click"/>
+                            <MenuItem x:Name="ThemeLightItem" Header="Light" IsCheckable="True" Tag="Light" Click="ThemeMenuItem_Click"/>
+                            <MenuItem x:Name="ThemeDarkItem" Header="Dark" IsCheckable="True" Tag="Dark" Click="ThemeMenuItem_Click"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
                 <Button x:Name="NewConnectionButton" DockPanel.Dock="Right" Content="＋" Padding="10,3" Margin="4,0,6,0" ToolTip="New connection" Click="NewSession_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                 <Button x:Name="UpdateButton" DockPanel.Dock="Right" Visibility="Collapsed" Padding="10,3" Margin="4,0,2,0" FontSize="11" Background="{StaticResource AccentBrush}" BorderThickness="0" Foreground="White" Click="UpdateButton_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                 <TextBlock x:Name="ConnectionSummary" DockPanel.Dock="Right" Text="0 sessions" Foreground="{DynamicResource MutedBrush}" FontSize="10" VerticalAlignment="Center" Margin="6,0,8,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown"/>

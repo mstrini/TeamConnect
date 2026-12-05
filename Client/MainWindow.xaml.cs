@@ -97,6 +97,46 @@ public partial class MainWindow : Window, IInterTabClient
         OpenWindows.Add(this);
         if (!isDetachedWindow)
             _mainWindow = this;
+        UpdateThemeButton();
+        App.ThemeChanged += UpdateThemeButton;
+        Closed += (_, _) => App.ThemeChanged -= UpdateThemeButton;
+    }
+
+    /// <summary>Shows the current theme choice as icon: monitor = follows Windows, sun = light, moon = dark.</summary>
+    private void UpdateThemeButton()
+    {
+        var setting = App.ThemeSetting;
+        ThemeButton.Content = setting switch
+        {
+            ThemePreference.Light => "",
+            ThemePreference.Dark => "",
+            _ => ""
+        };
+        ThemeButton.ToolTip = setting switch
+        {
+            ThemePreference.Light => "Theme: light",
+            ThemePreference.Dark => "Theme: dark",
+            _ => $"Theme: Windows setting ({(App.IsLightTheme ? "light" : "dark")})"
+        };
+        ThemeSystemItem.IsChecked = setting == ThemePreference.System;
+        ThemeLightItem.IsChecked = setting == ThemePreference.Light;
+        ThemeDarkItem.IsChecked = setting == ThemePreference.Dark;
+    }
+
+    private void ThemeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ThemeButton.ContextMenu is not { } menu) return;
+        menu.PlacementTarget = ThemeButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void ThemeMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: string tag } && Enum.TryParse<ThemePreference>(tag, out var preference))
+            App.SetThemePreference(preference);
+        else
+            UpdateThemeButton();
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)

@@ -34,7 +34,7 @@ TeamConnect is a Remote Desktop (RDP) client for Windows. You keep your desktops
 - **SSH jump hosts.** Desktops behind a bastion host can be reached through an SSH tunnel with your existing SSH configuration and keys. One login serves all tabs.
 - **RD Gateway** support, clipboard and keyboard options per bookmark.
 - **No password storage in the app.** Passwords are used for the session only, or taken from the Windows Credential Manager.
-- **Light and dark**, following your Windows setting.
+- **Light and dark**, following your Windows setting or chosen with the theme button in the title bar.
 - **Installs without admin rights** and updates itself from GitHub releases.
 
 ## Getting started

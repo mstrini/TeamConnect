@@ -34,9 +34,8 @@ internal sealed class SshTerminalView : Grid, IDisposable
     public SshTerminalView(SshTerminalOptions options)
     {
         _options = options;
-        var background = App.IsLightTheme ? System.Drawing.Color.White : System.Drawing.Color.FromArgb(0x12, 0x15, 0x1b);
-        Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(background.R, background.G, background.B));
-        _webView.DefaultBackgroundColor = background;
+        ApplyThemeColors();
+        App.ThemeChanged += OnThemeChanged;
         Children.Add(_webView);
         Loaded += async (_, _) => await InitializeAsync();
     }
@@ -48,6 +47,21 @@ internal sealed class SshTerminalView : Grid, IDisposable
     public event Action<int>? Disconnected;
 
     public event Action? FullScreenRequested;
+
+    private void ApplyThemeColors()
+    {
+        var background = App.IsLightTheme ? System.Drawing.Color.White : System.Drawing.Color.FromArgb(0x12, 0x15, 0x1b);
+        Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(background.R, background.G, background.B));
+        _webView.DefaultBackgroundColor = background;
+    }
+
+    /// <summary>Light / dark was switched: recolor the open terminal without restarting it.</summary>
+    private void OnThemeChanged()
+    {
+        if (_disposed) return;
+        ApplyThemeColors();
+        Post(new { type = "theme", name = App.IsLightTheme ? "light" : "dark" });
+    }
 
     public bool IsRunning => _process is not null && !_exited;
 
@@ -269,6 +283,7 @@ internal sealed class SshTerminalView : Grid, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        App.ThemeChanged -= OnThemeChanged;
         _process?.Dispose();
         _process = null;
         _webView.Dispose();

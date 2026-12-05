@@ -40,6 +40,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        ThemeSetting = Services.AppSettingsStore.Load().Theme;
         ApplyWindowsTheme();
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         base.OnStartup(e);
@@ -57,16 +58,40 @@ public partial class App : System.Windows.Application
     /// <summary>True while the light palette is applied.</summary>
     internal static bool IsLightTheme { get; private set; }
 
+    /// <summary>The user's choice: follow Windows, light or dark.</summary>
+    internal static Services.ThemePreference ThemeSetting { get; private set; }
+
+    /// <summary>Raised on the UI thread after the palette was switched (or the preference changed).</summary>
+    internal static event Action? ThemeChanged;
+
+    /// <summary>Saves the preference and applies it to all windows right away.</summary>
+    internal static void SetThemePreference(Services.ThemePreference preference)
+    {
+        ThemeSetting = preference;
+        var settings = Services.AppSettingsStore.Load();
+        settings.Theme = preference;
+        Services.AppSettingsStore.Save(settings);
+        ((App)Current).ApplyWindowsTheme();
+    }
+
     private void ApplyWindowsTheme()
     {
         var useLightTheme = false;
         using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
         if (Environment.GetEnvironmentVariable("TEAMCONNECT_THEME") is { } forcedTheme && forcedTheme.Trim().ToLowerInvariant() is "light" or "dark")
             useLightTheme = forcedTheme.Trim().Equals("light", StringComparison.OrdinalIgnoreCase);
+        else if (ThemeSetting != Services.ThemePreference.System)
+            useLightTheme = ThemeSetting == Services.ThemePreference.Light;
         else if (key?.GetValue("AppsUseLightTheme") is int setting)
             useLightTheme = setting != 0;
 
         IsLightTheme = useLightTheme;
+        ApplyPalette(useLightTheme);
+        ThemeChanged?.Invoke();
+    }
+
+    private void ApplyPalette(bool useLightTheme)
+    {
         var palette = useLightTheme ? LightPalette : DarkPalette;
         foreach (var (resourceKey, colorValue) in palette)
         {

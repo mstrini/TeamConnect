@@ -19,6 +19,7 @@ Each connection opens as a tab:
 - **Drag** a tab out of the window to give it its own window, or between windows.
 - **F11** or the tab's context menu switches to full screen; **Esc** or F11 leaves it.
 - **Middle-click** a tab to close it.
+- The **theme button** in the title bar (next to **＋**) switches between light, dark and your Windows setting. The choice is kept, and open SSH terminals switch along.
 - If the RDP session ends, the tab shows a **Reconnect** button.
 - If a connection to the same host, port, RD Gateway and SSH jump host is already open in a tab, TeamConnect asks whether to **go to that tab** or **connect again**. The user name is not compared, so the dialog shows who the open tab is signed in as.
 
