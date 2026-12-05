@@ -54,6 +54,9 @@ public partial class App : System.Windows.Application
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) =>
         Dispatcher.BeginInvoke(ApplyWindowsTheme);
 
+    /// <summary>True while the light palette is applied.</summary>
+    internal static bool IsLightTheme { get; private set; }
+
     private void ApplyWindowsTheme()
     {
         var useLightTheme = false;
@@ -63,6 +66,7 @@ public partial class App : System.Windows.Application
         else if (key?.GetValue("AppsUseLightTheme") is int setting)
             useLightTheme = setting != 0;
 
+        IsLightTheme = useLightTheme;
         var palette = useLightTheme ? LightPalette : DarkPalette;
         foreach (var (resourceKey, colorValue) in palette)
         {

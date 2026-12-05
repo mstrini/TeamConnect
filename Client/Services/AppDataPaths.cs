@@ -27,6 +27,9 @@ internal static class AppDataPaths
         return backupPath;
     }
 
+    /// <summary>The folder holding TeamConnect's user data.</summary>
+    public static string DataDirectory => CurrentDirectory;
+
     public static string GetFilePath(string fileName)
     {
         var currentPath = Path.Combine(CurrentDirectory, fileName);

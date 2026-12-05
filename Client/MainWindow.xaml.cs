@@ -20,6 +20,7 @@ using Forms = System.Windows.Forms;
 using WpfBrushes = System.Windows.Media.Brushes;
 using WpfColor = System.Windows.Media.Color;
 using WpfBrush = System.Windows.Media.Brush;
+using WpfFontFamily = System.Windows.Media.FontFamily;
 using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 using WpfVerticalAlignment = System.Windows.VerticalAlignment;
 using WpfMessageBox = System.Windows.MessageBox;
@@ -131,6 +132,7 @@ public partial class MainWindow : Window, IInterTabClient
             {
                 bookmark.Tags = RdpBookmark.NormalizeTags(bookmark.Tags);
                 bookmark.SshJumpHost = SshTunnel.ValidateDestination(bookmark.SshJumpHost ?? "") is null ? bookmark.SshJumpHost!.Trim() : "";
+                bookmark.Protocol = RdpBookmark.NormalizeProtocol(bookmark.Protocol);
                 _bookmarks.Add(bookmark);
                 EnsureFolderExists(bookmark.Folder);
             }
@@ -234,9 +236,9 @@ public partial class MainWindow : Window, IInterTabClient
         Close();
     }
 
-    private SessionTab AddSession(string title, int port)
+    private SessionTab AddSession(string title, int port, string protocol = RdpBookmark.RdpProtocol)
     {
-        var tab = new SessionTab { Title = title, Port = port, OwnerWindow = this };
+        var tab = new SessionTab { Title = title, Port = port, Protocol = RdpBookmark.NormalizeProtocol(protocol), OwnerWindow = this };
         var headerContent = new DockPanel { LastChildFill = false };
         var closeButton = new WpfButton
         {
@@ -256,6 +258,18 @@ public partial class MainWindow : Window, IInterTabClient
         indicator.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
         _sessionIndicators.Add(tab, indicator);
         headerContent.Children.Add(indicator);
+        var protocolIcon = new TextBlock
+        {
+            Text = tab.IsSsh ? ">_" : "\uE7F4",
+            FontFamily = new WpfFontFamily(tab.IsSsh ? RdpBookmark.ProtocolTextFont : RdpBookmark.ProtocolIconFont),
+            FontSize = tab.IsSsh ? 10 : 11,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 1, 6, 0),
+            ToolTip = tab.IsSsh ? "SSH terminal" : "Remote desktop"
+        };
+        protocolIcon.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        headerContent.Children.Add(protocolIcon);
         var titleText = new TextBlock { Text = title, MaxWidth = 105, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
         titleText.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding(nameof(System.Windows.Controls.Control.Foreground))
         {
@@ -342,7 +356,8 @@ public partial class MainWindow : Window, IInterTabClient
 
         var selectedBookmark = BookmarkTiles.SelectedItem as RdpBookmark;
         var matchesBookmark = selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase);
-        var existingTab = FindOpenSession(host,
+        // Several terminals to the same host are normal; only remote desktops are checked for an open tab.
+        var existingTab = matchesBookmark && selectedBookmark!.IsSsh ? null : FindOpenSession(host,
             matchesBookmark ? selectedBookmark!.Port : 3389,
             matchesBookmark ? selectedBookmark!.GatewayHost : "",
             matchesBookmark ? selectedBookmark!.SshJumpHost : "");
@@ -369,7 +384,7 @@ public partial class MainWindow : Window, IInterTabClient
             : host;
         var username = UsernameBox.Text.Trim();
         var password = PasswordBox.Password;
-        var tab = AddSession(title, port);
+        var tab = AddSession(title, port, matchesBookmark ? selectedBookmark!.Protocol : RdpBookmark.RdpProtocol);
         tab.Host = host;
         tab.Username = username;
         if (selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase))
@@ -379,6 +394,7 @@ public partial class MainWindow : Window, IInterTabClient
             tab.RedirectClipboard = selectedBookmark.RedirectClipboard;
             tab.KeyboardHookMode = selectedBookmark.KeyboardHookMode;
             tab.SshJumpHost = selectedBookmark.SshJumpHost;
+            tab.Protocol = selectedBookmark.Protocol;
         }
         await StartSessionAsync(tab, password);
         await SaveBookmarkForConnectionAsync(tab);
@@ -387,6 +403,11 @@ public partial class MainWindow : Window, IInterTabClient
     private async Task StartSessionAsync(SessionTab tab, string password)
     {
         if (tab.IsConnecting) return;
+        if (tab.IsSsh)
+        {
+            StartTerminalSession(tab);
+            return;
+        }
 
         tab.IsConnecting = true;
         tab.OwnerWindow.UpdateSessionContentMargin();
@@ -578,6 +599,38 @@ public partial class MainWindow : Window, IInterTabClient
         });
     }
 
+    /// <summary>Opens an SSH terminal in the tab (ssh.exe in a pseudo console, shown with xterm.js).</summary>
+    private void StartTerminalSession(SessionTab tab)
+    {
+        var owner = tab.OwnerWindow;
+        owner.CloseSessionContent(tab);
+        var options = new SshTerminalOptions(tab.Host.Trim(), tab.Port, tab.Username.Trim(), tab.SshJumpHost.Trim());
+        if (SshTerminalView.Validate(options) is { } error)
+        {
+            owner.SetSessionContent(tab, owner.MakeConnectionPlaceholder("Cannot open SSH terminal", error, "Connection error", tab));
+            owner.StatusText.Text = error;
+            return;
+        }
+        var terminal = new SshTerminalView(options);
+        terminal.Connected += () =>
+        {
+            tab.OwnerWindow.SetSessionConnected(tab, true);
+            tab.OwnerWindow.StatusText.Text = $"SSH terminal · {tab.Host}";
+            tab.OwnerWindow.UpdateSummary();
+        };
+        terminal.Disconnected += exitCode =>
+        {
+            tab.OwnerWindow.SetSessionConnected(tab, false);
+            tab.OwnerWindow.StatusText.Text = $"SSH connection to {tab.Host} closed (exit code {exitCode}). Press Enter in the terminal to reconnect.";
+            tab.OwnerWindow.UpdateSummary();
+        };
+        terminal.FullScreenRequested += () => tab.OwnerWindow.ToggleFullScreen(tab);
+        owner.SetSessionContent(tab, terminal);
+        owner.StatusText.Text = $"Opening SSH terminal to {tab.Host}…";
+        owner.UpdateSessionContentMargin();
+        owner.UpdateSummary();
+    }
+
     private async Task ReconnectSessionAsync(SessionTab tab)
     {
         StatusText.Text = $"Reconnecting to {tab.Host}…";
@@ -597,7 +650,8 @@ public partial class MainWindow : Window, IInterTabClient
             GatewayUsageMethod = tab.GatewayUsageMethod,
             RedirectClipboard = tab.RedirectClipboard,
             KeyboardHookMode = tab.KeyboardHookMode,
-            SshJumpHost = tab.SshJumpHost
+            SshJumpHost = tab.SshJumpHost,
+            Protocol = tab.Protocol
         };
         _bookmarks.Add(bookmark);
         EnsureFolderExists(bookmark.Folder);
@@ -612,7 +666,8 @@ public partial class MainWindow : Window, IInterTabClient
         && bookmark.GatewayUsageMethod == session.GatewayUsageMethod
         && bookmark.RedirectClipboard == session.RedirectClipboard
         && bookmark.KeyboardHookMode == session.KeyboardHookMode
-        && string.Equals(bookmark.SshJumpHost, session.SshJumpHost, StringComparison.OrdinalIgnoreCase);
+        && string.Equals(bookmark.SshJumpHost, session.SshJumpHost, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(RdpBookmark.NormalizeProtocol(bookmark.Protocol), RdpBookmark.NormalizeProtocol(session.Protocol), StringComparison.Ordinal);
 
     private static bool IsSameConnectionProfile(RdpBookmark left, RdpBookmark right) =>
         string.Equals(left.Host, right.Host, StringComparison.OrdinalIgnoreCase)
@@ -622,7 +677,8 @@ public partial class MainWindow : Window, IInterTabClient
         && left.GatewayUsageMethod == right.GatewayUsageMethod
         && left.RedirectClipboard == right.RedirectClipboard
         && left.KeyboardHookMode == right.KeyboardHookMode
-        && string.Equals(left.SshJumpHost, right.SshJumpHost, StringComparison.OrdinalIgnoreCase);
+        && string.Equals(left.SshJumpHost, right.SshJumpHost, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(RdpBookmark.NormalizeProtocol(left.Protocol), RdpBookmark.NormalizeProtocol(right.Protocol), StringComparison.Ordinal);
 
     private FrameworkElement MakeConnectionPlaceholder(string title, string detail, string status, SessionTab? reconnectTab = null)
     {
@@ -705,6 +761,8 @@ public partial class MainWindow : Window, IInterTabClient
         {
             UpdateSummary();
             UpdateSessionContentMargin();
+            if (SessionsTabs.SelectedItem is TabItem { Tag: SessionTab { Content: SshTerminalView terminal } })
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, terminal.FocusTerminal);
         }
     }
 
@@ -1141,6 +1199,8 @@ public partial class MainWindow : Window, IInterTabClient
                 client.Dispose();
             }
             if (tab.Content is WindowsFormsHost host) host.Dispose();
+            if (tab.Content is SshTerminalView terminal)
+                terminal.Dispose();
         }
         catch { /* Best-effort ActiveX teardown during tab close/window shutdown. */ }
         tab.TunnelLease?.Dispose();
@@ -1203,6 +1263,7 @@ public partial class MainWindow : Window, IInterTabClient
         current.KeyboardHookMode = updated.KeyboardHookMode;
         current.Tags = updated.Tags;
         current.SshJumpHost = updated.SshJumpHost;
+        current.Protocol = updated.Protocol;
         EnsureFolderExists(current.Folder);
         RefreshFolderTree();
         UpdateBookmarkView();
@@ -1469,7 +1530,8 @@ public partial class MainWindow : Window, IInterTabClient
         var gateway = jumpHost.Length > 0 ? "" : Normalize(gatewayHost);
         return OpenWindows
             .SelectMany(window => window._sessions)
-            .Where(tab => string.Equals(Normalize(tab.Host), host, StringComparison.OrdinalIgnoreCase)
+            .Where(tab => !tab.IsSsh
+                && string.Equals(Normalize(tab.Host), host, StringComparison.OrdinalIgnoreCase)
                 && tab.Port == port
                 && string.Equals(Normalize(tab.SshJumpHost), jumpHost, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(Normalize(tab.SshJumpHost).Length > 0 ? "" : Normalize(tab.GatewayHost), gateway, StringComparison.OrdinalIgnoreCase))
@@ -1669,6 +1731,13 @@ public partial class MainWindow : Window, IInterTabClient
         keyboardMode.Items.Add(new ComboBoxItem { Content = "Only when using full screen", Tag = 2 });
         keyboardMode.SelectedIndex = Math.Clamp(existing?.KeyboardHookMode ?? 1, 0, 2);
 
+        var protocol = new WpfComboBox { IsEnabled = !readOnly && existing is not { IsCoordinatorManaged: true } };
+        protocol.Items.Add(new ComboBoxItem { Content = "Remote desktop (RDP)", Tag = RdpBookmark.RdpProtocol });
+        protocol.Items.Add(new ComboBoxItem { Content = "SSH terminal", Tag = RdpBookmark.SshProtocol });
+        protocol.SelectedIndex = existing?.IsSsh == true ? 1 : 0;
+        bool IsSshSelected() => (protocol.SelectedItem as ComboBoxItem)?.Tag as string == RdpBookmark.SshProtocol;
+
+        AddField(fields, "Connection type", protocol);
         AddField(fields, "Display name (optional)", name);
         var hostPortRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
         hostPortRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1680,14 +1749,38 @@ public partial class MainWindow : Window, IInterTabClient
         hostPortRow.Children.Add(hostField);
         hostPortRow.Children.Add(portField);
         fields.Children.Add(hostPortRow);
-        AddField(fields, "Windows username", username);
+        var usernameField = CreateBookmarkField("Windows username", username);
+        fields.Children.Add(usernameField);
         AddField(fields, "Folder", folder);
         AddField(fields, readOnly ? "Tags" : "Tags (comma-separated, optional)", tags);
-        AddField(fields, "SSH jump host (optional, e.g. a host alias from your SSH config)", sshJumpHost);
-        AddField(fields, "RD Gateway (leave blank to disable)", gateway);
-        AddField(fields, "RD Gateway usage", gatewayUsage);
-        fields.Children.Add(clipboard);
-        AddField(fields, "Windows key and keyboard shortcuts", keyboardMode);
+        var jumpHostField = CreateBookmarkField("SSH jump host (optional, e.g. a host alias from your SSH config)", sshJumpHost);
+        fields.Children.Add(jumpHostField);
+        var rdpOnlyFields = new StackPanel();
+        AddField(rdpOnlyFields, "RD Gateway (leave blank to disable)", gateway);
+        AddField(rdpOnlyFields, "RD Gateway usage", gatewayUsage);
+        rdpOnlyFields.Children.Add(clipboard);
+        AddField(rdpOnlyFields, "Windows key and keyboard shortcuts", keyboardMode);
+        fields.Children.Add(rdpOnlyFields);
+
+        void ApplyProtocol()
+        {
+            var ssh = IsSshSelected();
+            ((TextBlock)portField.Children[0]).Text = ssh ? "SSH port" : "RDP port";
+            ((TextBlock)usernameField.Children[0]).Text = ssh ? "SSH user (optional, otherwise from your SSH config)" : "Windows username";
+            ((TextBlock)jumpHostField.Children[0]).Text = ssh
+                ? "SSH jump host (optional, ProxyJump; e.g. a host alias from your SSH config)"
+                : "SSH jump host (optional, e.g. a host alias from your SSH config)";
+            sshJumpHost.ToolTip = ssh
+                ? "Optional. ssh connects through this jump host (ssh -J). A host alias from your ~/.ssh/config, user@host or ssh://user@host:port."
+                : "Optional. An ssh destination: a host alias from your ~/.ssh/config, user@host or ssh://user@host:port.\n" +
+                    "TeamConnect opens an SSH tunnel through it to \"Computer / host\" and the RDP port (use the address as seen from the jump host).\n" +
+                    "The RD Gateway is not used for such connections.";
+            rdpOnlyFields.Visibility = ssh ? Visibility.Collapsed : Visibility.Visible;
+            if (!readOnly && (port.Text.Trim() is "" or "22" or "3389"))
+                port.Text = ssh ? "22" : "3389";
+        }
+        protocol.SelectionChanged += (_, _) => ApplyProtocol();
+        ApplyProtocol();
 
         var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
         var close = new WpfButton { Content = readOnly ? "Close" : "Cancel", MinWidth = 96, Height = 38, IsCancel = true };
@@ -1720,6 +1813,13 @@ public partial class MainWindow : Window, IInterTabClient
             WpfMessageBox.Show(this, jumpHostError, "Invalid SSH jump host", MessageBoxButton.OK, MessageBoxImage.Warning);
             return null;
         }
+        var selectedProtocol = IsSshSelected() ? RdpBookmark.SshProtocol : RdpBookmark.RdpProtocol;
+        if (selectedProtocol == RdpBookmark.SshProtocol
+            && SshTerminalView.Validate(new SshTerminalOptions(host.Text.Trim(), portNumber, username.Text.Trim(), jumpHostText)) is { } sshError)
+        {
+            WpfMessageBox.Show(this, sshError, "Invalid SSH connection", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return null;
+        }
         var folderName = string.IsNullOrWhiteSpace(folder.Text) ? "Favorites" : folder.Text.Trim();
         var selectedGatewayUsage = (gatewayUsage.SelectedItem as ComboBoxItem)?.Tag is int usageMethod ? usageMethod : 2;
         var selectedKeyboardMode = (keyboardMode.SelectedItem as ComboBoxItem)?.Tag is int mode ? mode : 1;
@@ -1736,7 +1836,8 @@ public partial class MainWindow : Window, IInterTabClient
             RedirectClipboard = clipboard.IsChecked == true,
             KeyboardHookMode = selectedKeyboardMode,
             Tags = RdpBookmark.ParseTags(tags.Text),
-            SshJumpHost = jumpHostText
+            SshJumpHost = jumpHostText,
+            Protocol = selectedProtocol
         };
     }
 
@@ -2076,7 +2177,8 @@ public partial class MainWindow : Window, IInterTabClient
         RedirectClipboard = source.RedirectClipboard,
         KeyboardHookMode = source.KeyboardHookMode,
         Tags = [.. source.Tags],
-        SshJumpHost = source.SshJumpHost
+        SshJumpHost = source.SshJumpHost,
+        Protocol = source.Protocol
     };
 
     private static RdpBookmark? FindBookmarkFromSource(DependencyObject? source)
@@ -2377,6 +2479,7 @@ public partial class MainWindow : Window, IInterTabClient
                 bookmark.KeyboardHookMode = Math.Clamp(bookmark.KeyboardHookMode, 0, 2);
                 bookmark.Tags = RdpBookmark.NormalizeTags(bookmark.Tags);
                 bookmark.SshJumpHost = SshTunnel.ValidateDestination(bookmark.SshJumpHost ?? "") is null ? bookmark.SshJumpHost!.Trim() : "";
+                bookmark.Protocol = RdpBookmark.NormalizeProtocol(bookmark.Protocol);
                 EnsureFolderExists(bookmark.Folder);
                 bookmark.Order = Math.Max(bookmark.Order, _bookmarks.Where(existing => string.Equals(existing.Folder, bookmark.Folder, StringComparison.OrdinalIgnoreCase)).Select(existing => existing.Order).DefaultIfEmpty(-1).Max() + 1);
                 _bookmarks.Add(bookmark);

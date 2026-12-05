@@ -54,9 +54,23 @@ Right-click a shared desktop and choose **Reservation message…** to leave a no
 
 The Coordinator only shares status. Your RDP connection still goes directly to the desktop, with your own credentials.
 
+## SSH terminals
+
+When adding a bookmark, choose the **Connection type**: *Remote desktop (RDP)* or *SSH terminal*. SSH bookmarks show a `>_` symbol on the tile and tab, remote desktops a monitor.
+
+An SSH terminal opens as a tab like a remote desktop. TeamConnect runs the Windows OpenSSH client (`ssh.exe`) in a real console and shows it with [xterm.js](https://xtermjs.org), so passwords, key passphrases and host key questions are answered right in the terminal, and full-screen programs such as `top` or `vim` work. Your `~/.ssh/config`, keys, `known_hosts` and ssh-agent apply unchanged:
+
+- **Host** can be a host name, IP address or a host alias from your SSH config.
+- **User** and **port** are optional; empty user and port 22 leave them to your SSH config.
+- **SSH jump host** connects through a bastion (`ssh -J`).
+
+In the terminal, **Ctrl+C** copies when text is selected (otherwise it interrupts the program), **Ctrl+V** or **Ctrl+Shift+V** pastes, and a right-click copies the selection or pastes. **F11** switches to full screen. When the connection ends, the terminal stays open with its output; press **Enter** to reconnect. Several terminals to the same host are fine, so TeamConnect does not ask about already open SSH tabs.
+
+The terminal needs the Microsoft Edge WebView2 Runtime, which is part of current Windows 10 and 11.
+
 ## SSH jump hosts
 
-Some desktops are only reachable through an SSH jump host (bastion) that allows port forwarding. TeamConnect can open the tunnel for you:
+Some desktops are only reachable through an SSH jump host (bastion) that allows port forwarding. For remote desktop bookmarks, TeamConnect can open the tunnel for you (SSH terminal bookmarks simply use `ssh -J`, see above):
 
 1. Set up SSH as usual, ideally with a host entry in `%USERPROFILE%\.ssh\config` that names the jump host, user and key file.
 2. In the bookmark, set **SSH jump host** to that host alias (or `user@host`, or `ssh://user@host:port`).

@@ -17,6 +17,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\TeamConnect.ico" />
+    <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Reference Include="MSTSCLib">
       <HintPath>Interop\MSTSCLib.dll</HintPath>
       <Private>true</Private>
@@ -28,6 +29,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Dragablz" Version="0.0.3.234" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 </Project>

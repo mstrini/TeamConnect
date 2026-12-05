@@ -16,6 +16,22 @@ public sealed class RdpBookmark
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 1;
     public List<string> Tags { get; set; } = [];
+    /// <summary>"Rdp" (default) or "Ssh" for an SSH terminal.</summary>
+    public string Protocol { get; set; } = RdpProtocol;
+    public const string RdpProtocol = "Rdp";
+    public const string SshProtocol = "Ssh";
+    [JsonIgnore]
+    public bool IsSsh => string.Equals(Protocol, SshProtocol, StringComparison.OrdinalIgnoreCase);
+    /// <summary>A monitor icon for RDP, a ">_" prompt for SSH.</summary>
+    [JsonIgnore]
+    public string ProtocolGlyph => IsSsh ? ">_" : "\uE7F4";
+    [JsonIgnore]
+    public string ProtocolGlyphFont => IsSsh ? ProtocolTextFont : ProtocolIconFont;
+    public const string ProtocolIconFont = "Segoe Fluent Icons, Segoe MDL2 Assets";
+    public const string ProtocolTextFont = "Cascadia Mono, Consolas";
+    [JsonIgnore]
+    public string ProtocolLabel => IsSsh ? "SSH terminal" : "Remote desktop";
+    public static string NormalizeProtocol(string? protocol) => string.Equals(protocol, SshProtocol, StringComparison.OrdinalIgnoreCase) ? SshProtocol : RdpProtocol;
     /// <summary>Optional ssh destination (alias from ~/.ssh/config, user@host or ssh://user@host:port) used as jump host.</summary>
     public string SshJumpHost { get; set; } = "";
     [JsonIgnore]
