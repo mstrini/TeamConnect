@@ -119,6 +119,14 @@ public partial class MainWindow : Window, IInterTabClient
         {
             foreach (var folder in await _folderStore.LoadAsync())
                 EnsureFolderExists(folder);
+        }
+        catch (Exception ex)
+        {
+            ReportDataLoadFailure("folders", ex);
+        }
+
+        try
+        {
             foreach (var bookmark in await _bookmarkStore.LoadAsync())
             {
                 bookmark.Tags = RdpBookmark.NormalizeTags(bookmark.Tags);
@@ -129,7 +137,7 @@ public partial class MainWindow : Window, IInterTabClient
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Could not load bookmarks and folders: {ex.Message}";
+            ReportDataLoadFailure("bookmarks", ex);
         }
 
         _ready = true;
@@ -1139,6 +1147,15 @@ public partial class MainWindow : Window, IInterTabClient
         tab.TunnelLease = null;
         tab.Content = null;
         SetSessionConnected(tab, false);
+    }
+
+    private void ReportDataLoadFailure(string what, Exception exception)
+    {
+        StatusText.Text = $"Could not load {what}: {exception.Message}";
+        var detail = exception is UnreadableDataFileException unreadable
+            ? $"The file could not be read and was copied to:\n{unreadable.BackupPath}\n\nTeamConnect starts without these {what}. Restore the copy (rename it back) or import it after fixing it."
+            : exception.Message;
+        WpfMessageBox.Show(this, detail, $"Could not load {what}", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     private void UpdateSummary()

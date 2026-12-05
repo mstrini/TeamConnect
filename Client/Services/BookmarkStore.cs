@@ -11,8 +11,15 @@ public sealed class BookmarkStore
     public async Task<List<RdpBookmark>> LoadAsync()
     {
         if (!File.Exists(_filePath)) return [];
-        await using var stream = File.OpenRead(_filePath);
-        return await JsonSerializer.DeserializeAsync<List<RdpBookmark>>(stream) ?? [];
+        try
+        {
+            await using var stream = File.OpenRead(_filePath);
+            return await JsonSerializer.DeserializeAsync<List<RdpBookmark>>(stream) ?? [];
+        }
+        catch (JsonException ex)
+        {
+            throw new UnreadableDataFileException(_filePath, AppDataPaths.PreserveUnreadableFile(_filePath), ex);
+        }
     }
 
     public async Task SaveAsync(IEnumerable<RdpBookmark> bookmarks)

@@ -10,8 +10,15 @@ public sealed class FolderStore
     public async Task<List<string>> LoadAsync()
     {
         if (!File.Exists(_filePath)) return [];
-        await using var stream = File.OpenRead(_filePath);
-        return await JsonSerializer.DeserializeAsync<List<string>>(stream) ?? [];
+        try
+        {
+            await using var stream = File.OpenRead(_filePath);
+            return await JsonSerializer.DeserializeAsync<List<string>>(stream) ?? [];
+        }
+        catch (JsonException ex)
+        {
+            throw new UnreadableDataFileException(_filePath, AppDataPaths.PreserveUnreadableFile(_filePath), ex);
+        }
     }
 
     public async Task SaveAsync(IEnumerable<string> folders)
