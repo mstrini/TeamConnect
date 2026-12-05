@@ -26,6 +26,8 @@ builder.Host.UseSerilog((context, _, loggerConfiguration) =>
 builder.Services.AddAuthentication(IISDefaults.AuthenticationScheme);
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<CoordinatorAgentHeartbeatStore>();
+builder.Services.AddSingleton<CoordinatorAgentLinkRegistry>();
+builder.Services.AddSingleton<CoordinatorConnectIntentStore>();
 builder.Services.AddHostedService<CoordinatorAgentConnectionWorker>();
 var reservationDirectory = Path.GetFullPath(builder.Configuration["FileLogging:Directory"] ?? "logs", AppContext.BaseDirectory);
 builder.Services.AddSingleton(new CoordinatorReservationStore(Path.Combine(reservationDirectory, "reservations.json")));
@@ -50,10 +52,7 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
             Name = folder.Name,
             Machines = folder.Machines.Select(machine =>
             {
-                var heartbeat = heartbeatStore.GetLive(machine.Id, now);
-                var agentConfigured = !string.IsNullOrWhiteSpace(machine.AgentCertificateSha256)
-                    || !string.IsNullOrWhiteSpace(machine.AgentCertificateThumbprint)
-                    || !string.IsNullOrWhiteSpace(machine.AgentTokenSha256);
+                var state = ResolveMachineState(machine, heartbeatStore.GetLive(machine.Id, now));
                 return new CoordinatorMachineResponse
                 {
                     Id = machine.Id,
@@ -65,11 +64,11 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
                     GatewayUsageMethod = machine.GatewayUsageMethod,
                     RedirectClipboard = machine.RedirectClipboard,
                     KeyboardHookMode = machine.KeyboardHookMode,
-                    Status = heartbeat?.Status ?? (agentConfigured ? "Offline" : IsValidStatus(machine.Status) ? machine.Status : "Unknown"),
-                    ConnectedUser = heartbeat?.ConnectedUser ?? (agentConfigured ? "" : machine.ConnectedUser),
-                    ClientName = heartbeat?.ClientName ?? (agentConfigured ? "" : machine.ClientName),
-                    ConnectedSince = heartbeat?.ConnectedSince ?? (agentConfigured ? null : machine.ConnectedSince),
-                    IdleSeconds = heartbeat?.IdleSeconds ?? (agentConfigured ? null : machine.IdleSeconds),
+                    Status = state.Status,
+                    ConnectedUser = state.ConnectedUser,
+                    ClientName = state.ClientName,
+                    ConnectedSince = state.ConnectedSince,
+                    IdleSeconds = state.IdleSeconds,
                     ReservationMessage = Guid.TryParse(machine.Id, out var reservationMachineId)
                         && reservations.TryGetValue(reservationMachineId, out var reservationMessage)
                             ? reservationMessage
@@ -96,8 +95,84 @@ app.MapPut("/api/v1/folders/{folderId}/machines/{machineId:guid}/reservation",
         await reservationStore.SetAsync(machineId, message, cancellationToken);
         return Results.Ok(new CoordinatorReservationResponse { Message = string.IsNullOrWhiteSpace(message) ? "" : message });
     }).RequireAuthorization();
+app.MapPost("/api/v1/folders/{folderId}/machines/{machineId:guid}/connect-check",
+    async (string folderId, Guid machineId, CoordinatorConnectCheckRequest? request, ClaimsPrincipal user, IConfiguration configuration,
+        CoordinatorAgentHeartbeatStore heartbeatStore, CoordinatorAgentLinkRegistry linkRegistry, CoordinatorConnectIntentStore intentStore,
+        CoordinatorReservationStore reservationStore, ILoggerFactory loggerFactory, CancellationToken cancellationToken) =>
+    {
+        var machine = FindAllowedMachine(configuration, user, folderId, machineId);
+        var userName = user.Identity?.Name ?? "";
+        if (machine is null || userName.Length == 0)
+            return Results.NotFound();
+        var clientName = new string((request?.ClientName ?? "").Trim().Take(64).Where(character => !char.IsControl(character)).ToArray());
+
+        // Ask the Agent directly unless a heartbeat arrived within the last two seconds; fall back to the last heartbeat.
+        var heartbeat = heartbeatStore.GetNewerThan(machine.Id, DateTimeOffset.UtcNow, TimeSpan.FromSeconds(2));
+        var verified = heartbeat is not null;
+        if (heartbeat is null && linkRegistry.Get(machine.Id) is { } link)
+        {
+            heartbeat = await link.RequestStatusAsync(TimeSpan.FromSeconds(3), cancellationToken);
+            verified = heartbeat is not null;
+        }
+        var now = DateTimeOffset.UtcNow;
+        heartbeat ??= heartbeatStore.GetLive(machine.Id, now);
+        var state = ResolveMachineState(machine, heartbeat);
+        var isOwnSession = state.ConnectedUser.Length > 0 && string.Equals(state.ConnectedUser, userName, StringComparison.OrdinalIgnoreCase);
+        var otherIntent = intentStore.Claim(machineId, userName, clientName, now);
+        if (otherIntent is not null && string.Equals(otherIntent.User, state.ConnectedUser, StringComparison.OrdinalIgnoreCase))
+            otherIntent = null; // Their session is already reported as InUse; no need to warn twice.
+
+        loggerFactory.CreateLogger("ConnectCheck").LogInformation(
+            "Connect check by {User} from {ClientName} for machine {MachineId}: status {Status} (verified: {Verified}), pending connect by {PendingUser}.",
+            userName, clientName, machine.Id, state.Status, verified, otherIntent?.User ?? "(none)");
+        return Results.Ok(new CoordinatorConnectCheckResponse
+        {
+            Status = state.Status,
+            StatusVerified = verified,
+            ConnectedUser = state.ConnectedUser,
+            ClientName = state.ClientName,
+            ConnectedSince = state.ConnectedSince,
+            IdleSeconds = state.IdleSeconds,
+            IsOwnSession = isOwnSession,
+            ReservationMessage = reservationStore.GetAll().TryGetValue(machineId, out var reservationMessage) ? reservationMessage : "",
+            PendingConnectUser = otherIntent?.User ?? "",
+            PendingConnectClientName = otherIntent?.ClientName ?? "",
+            PendingConnectStartedAt = otherIntent?.StartedAt
+        });
+    }).RequireAuthorization();
+app.MapDelete("/api/v1/folders/{folderId}/machines/{machineId:guid}/connect-intent",
+    (string folderId, Guid machineId, ClaimsPrincipal user, IConfiguration configuration, CoordinatorConnectIntentStore intentStore) =>
+    {
+        if (FindAllowedMachine(configuration, user, folderId, machineId) is null || user.Identity?.Name is not { Length: > 0 } userName)
+            return Results.NotFound();
+        intentStore.Release(machineId, userName);
+        return Results.NoContent();
+    }).RequireAuthorization();
 
 app.Run();
+
+static CoordinatorMachineConfiguration? FindAllowedMachine(IConfiguration configuration, ClaimsPrincipal user, string folderId, Guid machineId)
+{
+    var catalog = configuration.GetSection("Catalog").Get<CoordinatorCatalogConfiguration>()
+        ?? new CoordinatorCatalogConfiguration();
+    var folder = catalog.Folders.FirstOrDefault(candidate => string.Equals(candidate.Id, folderId, StringComparison.OrdinalIgnoreCase));
+    if (folder is null || !IsAllowed(user, folder.AllowedGroupSids))
+        return null;
+    return folder.Machines.FirstOrDefault(machine => Guid.TryParse(machine.Id, out var configuredMachineId) && configuredMachineId == machineId);
+}
+
+static CoordinatorMachineState ResolveMachineState(CoordinatorMachineConfiguration machine, CoordinatorAgentHeartbeat? heartbeat)
+{
+    var agentConfigured = !string.IsNullOrWhiteSpace(machine.AgentCertificateSha256)
+        || !string.IsNullOrWhiteSpace(machine.AgentCertificateThumbprint)
+        || !string.IsNullOrWhiteSpace(machine.AgentTokenSha256);
+    return new CoordinatorMachineState(
+        heartbeat?.Status ?? (agentConfigured ? "Offline" : IsValidStatus(machine.Status) ? machine.Status : "Unknown"),
+        heartbeat?.ConnectedUser ?? (agentConfigured ? "" : machine.ConnectedUser),
+        heartbeat?.ClientName ?? (agentConfigured ? "" : machine.ClientName),
+        heartbeat?.ConnectedSince ?? (agentConfigured ? null : machine.ConnectedSince),
+        heartbeat?.IdleSeconds ?? (agentConfigured ? null : machine.IdleSeconds));
+}
 
 static bool IsAllowed(ClaimsPrincipal user, IEnumerable<string> allowedGroupSids)
 {
@@ -208,4 +283,29 @@ public sealed class CoordinatorReservationUpdateRequest
 public sealed class CoordinatorReservationResponse
 {
     public string Message { get; set; } = "";
+}
+
+public sealed record CoordinatorMachineState(string Status, string ConnectedUser, string ClientName, DateTimeOffset? ConnectedSince, long? IdleSeconds);
+
+public sealed class CoordinatorConnectCheckRequest
+{
+    public string? ClientName { get; set; } = "";
+}
+
+public sealed class CoordinatorConnectCheckResponse
+{
+    public string Status { get; set; } = "Unknown";
+    /// <summary>True when the status was confirmed by the Agent within the last few seconds.</summary>
+    public bool StatusVerified { get; set; }
+    public string ConnectedUser { get; set; } = "";
+    public string ClientName { get; set; } = "";
+    public DateTimeOffset? ConnectedSince { get; set; }
+    public long? IdleSeconds { get; set; }
+    /// <summary>True when the connected session belongs to the calling user (reconnecting to it is harmless).</summary>
+    public bool IsOwnSession { get; set; }
+    public string ReservationMessage { get; set; } = "";
+    /// <summary>Another user who started connecting within the last two minutes, or empty.</summary>
+    public string PendingConnectUser { get; set; } = "";
+    public string PendingConnectClientName { get; set; } = "";
+    public DateTimeOffset? PendingConnectStartedAt { get; set; }
 }

@@ -12,6 +12,7 @@ using Microsoft.Extensions.Primitives;
 public sealed class CoordinatorAgentConnectionWorker(
     IConfiguration configuration,
     CoordinatorAgentHeartbeatStore heartbeatStore,
+    CoordinatorAgentLinkRegistry linkRegistry,
     ILogger<CoordinatorAgentConnectionWorker> logger) : BackgroundService
 {
     private const int MaximumFrameLength = 16 * 1024;
@@ -190,7 +191,7 @@ public sealed class CoordinatorAgentConnectionWorker(
             {
                 break;
             }
-            catch (Exception exception) when (exception is IOException or AuthenticationException or SocketException or OperationCanceledException)
+            catch (Exception exception) when (exception is IOException or InvalidDataException or AuthenticationException or SocketException or OperationCanceledException)
             {
                 logger.LogWarning(exception, "Connection to agent {MachineId} at {AgentHost}:{AgentPort} failed; retrying in {RetryDelay}.",
                     machine.Id, agentHost, machine.AgentPort, retryDelay);
@@ -202,6 +203,20 @@ public sealed class CoordinatorAgentConnectionWorker(
     }
 
     private async Task ReceiveHeartbeatsAsync(Stream stream, CoordinatorMachineConfiguration machine, CancellationToken stoppingToken)
+    {
+        var link = new CoordinatorAgentLink(stream);
+        linkRegistry.Register(machine.Id, link);
+        try
+        {
+            await ReceiveHeartbeatsAsync(stream, machine, link, stoppingToken);
+        }
+        finally
+        {
+            linkRegistry.Unregister(machine.Id, link);
+        }
+    }
+
+    private async Task ReceiveHeartbeatsAsync(Stream stream, CoordinatorMachineConfiguration machine, CoordinatorAgentLink link, CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -229,6 +244,7 @@ public sealed class CoordinatorAgentConnectionWorker(
                 throw new InvalidDataException($"Agent '{machine.Id}' sent an invalid or mismatched heartbeat.");
 
             heartbeatStore.Update(heartbeat, DateTimeOffset.UtcNow);
+            link.OnHeartbeat(heartbeat);
             logger.LogDebug("Heartbeat received from agent {MachineId}; status {Status}.", machine.Id, heartbeat.Status);
         }
     }

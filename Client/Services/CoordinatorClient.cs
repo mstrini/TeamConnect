@@ -42,6 +42,23 @@ public sealed class CoordinatorClient : IDisposable
             ?? throw new InvalidDataException("The coordinator returned an empty reservation response.")).Message;
     }
 
+    /// <summary>Asks the coordinator (which asks the agent) for the current state and announces the intent to connect.</summary>
+    public async Task<CoordinatorConnectCheckResponse> CheckConnectAsync(string baseUrl, string folderId, Guid machineId, CancellationToken cancellationToken = default)
+    {
+        var endpoint = new Uri(CreateCoordinatorUri(baseUrl), $"api/v1/folders/{Uri.EscapeDataString(folderId)}/machines/{machineId:D}/connect-check");
+        using var response = await _httpClient.PostAsJsonAsync(endpoint, new CoordinatorConnectCheckRequest { ClientName = Environment.MachineName }, cancellationToken);
+        EnsureAuthorized(response);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<CoordinatorConnectCheckResponse>(cancellationToken: cancellationToken)
+            ?? throw new InvalidDataException("The coordinator returned an empty connect check.");
+    }
+
+    public async Task ReleaseConnectIntentAsync(string baseUrl, string folderId, Guid machineId, CancellationToken cancellationToken = default)
+    {
+        var endpoint = new Uri(CreateCoordinatorUri(baseUrl), $"api/v1/folders/{Uri.EscapeDataString(folderId)}/machines/{machineId:D}/connect-intent");
+        using var response = await _httpClient.DeleteAsync(endpoint, cancellationToken);
+    }
+
     private static Uri CreateCoordinatorUri(string baseUrl)
     {
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var coordinatorUri)

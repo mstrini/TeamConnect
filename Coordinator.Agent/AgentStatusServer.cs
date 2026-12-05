@@ -6,6 +6,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.Extensions.Options;
 
 public sealed class AgentStatusServer(
@@ -14,6 +15,7 @@ public sealed class AgentStatusServer(
     ILogger<AgentStatusServer> logger)
 {
     private const int MaximumFrameLength = 16 * 1024;
+    private const int MaximumRequestFrameLength = 1024;
     private readonly AgentOptions _options = Validate(options.Value);
     private readonly X509Certificate2 _serverCertificate = LoadCertificate(
         string.IsNullOrWhiteSpace(options.Value.AgentCertificateThumbprint)
@@ -71,21 +73,7 @@ public sealed class AgentStatusServer(
             }, handshakeTimeout.Token);
 
             logger.LogInformation("Mutually authenticated coordinator connection established from {RemoteEndPoint}.", remoteEndPoint);
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                var status = sessionCollector.GetStatus();
-                var heartbeat = new CoordinatorAgentHeartbeat
-                {
-                    MachineId = _options.MachineId,
-                    Status = status.Status,
-                    ConnectedUser = status.ConnectedUser,
-                    ClientName = status.ClientName,
-                    ConnectedSince = status.ConnectedSince,
-                    IdleSeconds = status.IdleSeconds
-                };
-                await WriteFrameAsync(tls, heartbeat, cancellationToken);
-                await Task.Delay(TimeSpan.FromSeconds(_options.HeartbeatIntervalSeconds), cancellationToken);
-            }
+            await StreamStatusAsync(tls, remoteEndPoint, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -97,6 +85,107 @@ public sealed class AgentStatusServer(
         catch (Exception exception) when (exception is IOException or AuthenticationException or SocketException)
         {
             logger.LogWarning(exception, "Coordinator connection from {RemoteEndPoint} ended.", remoteEndPoint);
+        }
+    }
+
+    // Sends a heartbeat every interval and, in between, immediately after each status request from the
+    // Coordinator. Status requests are the only message the Agent accepts; they cannot trigger any other action.
+    private async Task StreamStatusAsync(Stream tls, IPEndPoint remoteEndPoint, CancellationToken cancellationToken)
+    {
+        var statusRequests = Channel.CreateBounded<long>(new BoundedChannelOptions(4)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = true
+        });
+        using var connection = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var readerTask = ReadStatusRequestsAsync(tls, statusRequests.Writer, remoteEndPoint, connection.Token);
+        try
+        {
+            long? requestId = null;
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var status = sessionCollector.GetStatus();
+                await WriteFrameAsync(tls, new CoordinatorAgentHeartbeat
+                {
+                    MachineId = _options.MachineId,
+                    Status = status.Status,
+                    ConnectedUser = status.ConnectedUser,
+                    ClientName = status.ClientName,
+                    ConnectedSince = status.ConnectedSince,
+                    IdleSeconds = status.IdleSeconds,
+                    RequestId = requestId
+                }, cancellationToken);
+
+                requestId = null;
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(connection.Token);
+                wait.CancelAfter(TimeSpan.FromSeconds(_options.HeartbeatIntervalSeconds));
+                try
+                {
+                    requestId = await statusRequests.Reader.ReadAsync(wait.Token);
+                }
+                catch (OperationCanceledException) when (!connection.IsCancellationRequested)
+                {
+                    // Heartbeat interval elapsed.
+                }
+                catch (ChannelClosedException exception)
+                {
+                    throw exception.InnerException as IOException ?? new IOException("The coordinator connection was closed.", exception);
+                }
+            }
+        }
+        finally
+        {
+            connection.Cancel();
+            try
+            {
+                await readerTask;
+            }
+            catch (Exception exception) when (exception is OperationCanceledException or IOException or InvalidDataException)
+            {
+            }
+        }
+    }
+
+    private async Task ReadStatusRequestsAsync(Stream stream, ChannelWriter<long> statusRequests, IPEndPoint remoteEndPoint, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var header = new byte[sizeof(int)];
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await stream.ReadExactlyAsync(header, cancellationToken);
+                var length = BinaryPrimitives.ReadInt32BigEndian(header);
+                if (length is < 1 or > MaximumRequestFrameLength)
+                    throw new InvalidDataException("The coordinator sent an invalid request frame length.");
+
+                var payload = new byte[length];
+                await stream.ReadExactlyAsync(payload, cancellationToken);
+                CoordinatorAgentRequest? request;
+                try
+                {
+                    request = JsonSerializer.Deserialize<CoordinatorAgentRequest>(payload);
+                }
+                catch (JsonException exception)
+                {
+                    throw new InvalidDataException("The coordinator sent malformed request JSON.", exception);
+                }
+                if (request is not { Type: CoordinatorAgentRequest.StatusRequestType, RequestId: > 0 })
+                    throw new InvalidDataException("The coordinator sent an unsupported request.");
+
+                statusRequests.TryWrite(request.RequestId);
+            }
+        }
+        catch (InvalidDataException exception)
+        {
+            logger.LogWarning(exception, "Closing coordinator connection from {RemoteEndPoint}: protocol violation.", remoteEndPoint);
+            statusRequests.TryComplete(new IOException(exception.Message, exception));
+            throw;
+        }
+        catch (Exception exception) when (exception is IOException)
+        {
+            statusRequests.TryComplete(exception);
+            throw;
         }
     }
 
@@ -255,4 +344,12 @@ public sealed class CoordinatorAgentHeartbeat
     public string ClientName { get; set; } = "";
     public DateTimeOffset? ConnectedSince { get; set; }
     public long? IdleSeconds { get; set; }
+    public long? RequestId { get; set; }
+}
+
+public sealed class CoordinatorAgentRequest
+{
+    public const string StatusRequestType = "StatusRequest";
+    public string Type { get; set; } = "";
+    public long RequestId { get; set; }
 }

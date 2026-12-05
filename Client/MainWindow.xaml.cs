@@ -331,7 +331,11 @@ public partial class MainWindow : Window, IInterTabClient
         }
 
         var selectedBookmark = BookmarkTiles.SelectedItem as RdpBookmark;
-        var port = selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase)
+        if (selectedBookmark is { IsCoordinatorManaged: true }
+            && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase)
+            && !await ConfirmCoordinatorConnectionAsync(selectedBookmark))
+            return;
+        var port =selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase)
             ? selectedBookmark.Port
             : 3389;
         var title = selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase)
@@ -1237,29 +1241,132 @@ public partial class MainWindow : Window, IInterTabClient
         return dialog.ShowDialog() == true;
     }
 
-    private bool ConfirmReservationConnection(RdpBookmark bookmark)
+    /// <summary>
+    /// Asks the coordinator, which asks the machine's agent, whether the desktop is free right now, and warns when it is
+    /// in use, another user is just connecting, or it is reserved. Returns false when the user cancels.
+    /// </summary>
+    private async Task<bool> ConfirmCoordinatorConnectionAsync(RdpBookmark bookmark)
+    {
+        if (!bookmark.Folder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase) || _coordinatorBaseUrl.Length == 0)
+            return true;
+        var folderId = bookmark.Folder[CoordinatorFolderPrefix.Length..];
+        var coordinatorUrl = _coordinatorBaseUrl;
+
+        StatusText.Text = $"Checking whether {bookmark.Label} is free…";
+        CoordinatorConnectCheckResponse check;
+        var verifiedByCoordinator = true;
+        try
+        {
+            check = await _coordinatorClient.CheckConnectAsync(coordinatorUrl, folderId, bookmark.Id);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            StatusText.Text = ex.Message;
+            return false;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            // Coordinator unreachable or an older version without live checks: use the last known catalog state.
+            verifiedByCoordinator = false;
+            check = new CoordinatorConnectCheckResponse
+            {
+                Status = bookmark.CoordinatorStatus,
+                ConnectedUser = bookmark.CoordinatorConnectedUser,
+                ClientName = bookmark.CoordinatorClientName,
+                ConnectedSince = bookmark.CoordinatorConnectedSince,
+                IdleSeconds = bookmark.CoordinatorIdleSeconds,
+                IsOwnSession = string.Equals(bookmark.CoordinatorConnectedUser, $"{Environment.UserDomainName}\\{Environment.UserName}", StringComparison.OrdinalIgnoreCase),
+                ReservationMessage = bookmark.CoordinatorReservationMessage
+            };
+        }
+
+        var warnings = new List<string>();
+        if (check.Status == "InUse" && !check.IsOwnSession)
+        {
+            var who = check.ConnectedUser.Length > 0 ? check.ConnectedUser : "another user";
+            var from = check.ClientName.Length > 0 ? $" from {check.ClientName}" : "";
+            var since = check.ConnectedSince is { } connectedSince ? $" for {FormatShortDuration(DateTimeOffset.UtcNow - connectedSince)}" : "";
+            var idle = check.IdleSeconds is { } idleSeconds && idleSeconds >= 60 ? $" (idle {FormatShortDuration(TimeSpan.FromSeconds(idleSeconds))})" : "";
+            warnings.Add($"• In use by {who}{from}{since}{idle}.");
+        }
+        else if (check.Status == "Reserved")
+        {
+            warnings.Add("• Marked as reserved.");
+        }
+        if (check.PendingConnectUser.Length > 0)
+        {
+            var from = check.PendingConnectClientName.Length > 0 ? $" from {check.PendingConnectClientName}" : "";
+            var ago = check.PendingConnectStartedAt is { } startedAt
+                ? $" {Math.Max(1, (int)(DateTimeOffset.UtcNow - startedAt).TotalSeconds)} s ago"
+                : " just now";
+            warnings.Add($"• {check.PendingConnectUser}{from} started connecting{ago}.");
+        }
+        if (!string.IsNullOrWhiteSpace(check.ReservationMessage))
+            warnings.Add($"• Reservation: {check.ReservationMessage}");
+
+        var verificationNote = !verifiedByCoordinator
+            ? "The coordinator could not be reached; this is the last known status."
+            : !check.StatusVerified && check.Status != "Offline"
+                ? "The machine's agent did not answer right now; this is the last known status."
+                : "";
+        if (warnings.Count == 0)
+        {
+            StatusText.Text = verificationNote.Length > 0 ? verificationNote : $"{bookmark.Label} is free · connecting…";
+            return true;
+        }
+
+        var someoneElseConnected = (check.Status == "InUse" && !check.IsOwnSession) || check.PendingConnectUser.Length > 0;
+        var message = string.Join("\n", warnings)
+            + (verificationNote.Length > 0 ? $"\n\n{verificationNote}" : "")
+            + (someoneElseConnected ? "\n\nConnecting may disconnect the other user." : "")
+            + "\n\nDo you want to connect anyway?";
+        if (ConfirmConnectionWarning($"{bookmark.Label} is not free", message))
+            return true;
+
+        StatusText.Text = $"Connection to {bookmark.Label} cancelled.";
+        if (verifiedByCoordinator)
+        {
+            try
+            {
+                await _coordinatorClient.ReleaseConnectIntentAsync(coordinatorUrl, folderId, bookmark.Id);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+            {
+                // The coordinator forgets the intent after two minutes anyway.
+            }
+        }
+        return false;
+    }
+
+    private static string FormatShortDuration(TimeSpan duration) => duration.TotalDays >= 1
+        ? $"{(int)duration.TotalDays}d {duration.Hours}h"
+        : duration.TotalHours >= 1
+            ? $"{(int)duration.TotalHours}h {duration.Minutes}m"
+            : $"{Math.Max(1, (int)duration.TotalMinutes)}m";
+
+    private bool ConfirmConnectionWarning(string title, string message)
     {
         var dialog = new Window
         {
-            Title = "Reservation notice",
+            Title = "Connection notice",
             Owner = this,
-            Width = 480,
-            Height = 270,
+            Width = 500,
+            SizeToContent = SizeToContent.Height,
             MinWidth = 440,
-            MinHeight = 240,
+            MaxHeight = 600,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.CanResize,
+            ResizeMode = ResizeMode.NoResize,
             Background = (WpfBrush)FindResource("PanelBrush"),
             Foreground = (WpfBrush)FindResource("TextBrush")
         };
         var layout = new Grid { Margin = new Thickness(22) };
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.Children.Add(new TextBlock { Text = $"Reservation for {bookmark.Label}", FontSize = 18, FontWeight = FontWeights.SemiBold });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap, FontSize = 18, FontWeight = FontWeights.SemiBold });
         var detail = new TextBlock
         {
-            Text = $"{bookmark.CoordinatorReservationMessage}\n\nDo you want to connect anyway?",
+            Text = message,
             Foreground = (WpfBrush)FindResource("MutedBrush"),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 10, 0, 12)
@@ -1267,12 +1374,11 @@ public partial class MainWindow : Window, IInterTabClient
         Grid.SetRow(detail, 1);
         layout.Children.Add(detail);
         var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
-        var cancel = new WpfButton { Content = "Cancel", MinWidth = 86, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        var cancel = new WpfButton { Content = "Cancel", MinWidth = 86, Margin = new Thickness(0, 0, 8, 0), IsCancel = true, IsDefault = true };
         var connect = new WpfButton
         {
             Content = "Connect anyway",
             MinWidth = 130,
-            IsDefault = true,
             Background = new SolidColorBrush(WpfColor.FromRgb(157, 56, 67)),
             BorderBrush = new SolidColorBrush(WpfColor.FromRgb(187, 76, 86)),
             Foreground = WpfBrushes.White
@@ -2121,8 +2227,6 @@ public partial class MainWindow : Window, IInterTabClient
             StatusText.Text = "This shared desktop is no longer available from the coordinator.";
             return;
         }
-        if (bookmark.CoordinatorHasReservationMessage && !ConfirmReservationConnection(bookmark))
-            return;
         SessionsTabs.SelectedItem = ConnectionsTab;
         _selectedBookmarkFolder = bookmark.Folder;
         RefreshFolderTree();

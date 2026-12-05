@@ -8,6 +8,8 @@ public sealed class CoordinatorAgentHeartbeat
     public string ClientName { get; set; } = "";
     public DateTimeOffset? ConnectedSince { get; set; }
     public long? IdleSeconds { get; set; }
+    /// <summary>Set by the Agent when the heartbeat answers a status request from the Coordinator.</summary>
+    public long? RequestId { get; set; }
 }
 
 public sealed class CoordinatorAgentHeartbeatStore
@@ -20,10 +22,13 @@ public sealed class CoordinatorAgentHeartbeatStore
 
     public void Remove(string machineId) => _heartbeats.TryRemove(machineId, out _);
 
-    public CoordinatorAgentHeartbeat? GetLive(string machineId, DateTimeOffset now)
+    public CoordinatorAgentHeartbeat? GetLive(string machineId, DateTimeOffset now) =>
+        GetNewerThan(machineId, now, HeartbeatTimeout);
+
+    public CoordinatorAgentHeartbeat? GetNewerThan(string machineId, DateTimeOffset now, TimeSpan maximumAge)
     {
         if (_heartbeats.TryGetValue(machineId, out var stored)
-            && now - stored.ReceivedAt <= HeartbeatTimeout)
+            && now - stored.ReceivedAt <= maximumAge)
             return stored.Heartbeat;
 
         return null;

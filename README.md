@@ -146,6 +146,8 @@ Check the Coordinator application log for a mutually authenticated connection an
 
 Install the client with `TeamConnect.Client-win-Setup.exe` (or extract `TeamConnect.Client-win-Portable.zip` to a trusted location and run `TeamConnect.exe`). The client package is self-contained for Windows x64; Windows Remote Desktop ActiveX components must still be available on the client OS. Configure the Coordinator HTTPS URL in the client. The signed-in Windows account must belong to a group allowed by the corresponding folder's `AllowedGroupSids`.
 
+Before connecting to a shared desktop, the client asks the Coordinator, which in turn asks the machine's Agent for its current state over the existing mutually authenticated connection (the Agent accepts only this status request and answers within milliseconds; older Agents fall back to the last heartbeat after 3 seconds). The Coordinator also remembers for two minutes who has just started connecting, so two users who connect at nearly the same moment are warned about each other. If the desktop is in use by someone else, someone is just connecting, or a reservation message is set, the client shows a warning and connects only after confirmation. Update the Coordinator and the Agents together to get live checks; the client falls back to the last known catalog status when the Coordinator is older or unreachable.
+
 The Coordinator shares catalog metadata and status, not an RDP tunnel. When a user selects a tile, the client connects to the configured RDP host directly; client-to-RDP reachability and RDP credentials remain separate requirements.
 
 ## Release and operational notes
