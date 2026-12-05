@@ -333,6 +333,22 @@ public partial class MainWindow : Window, IInterTabClient
         }
 
         var selectedBookmark = BookmarkTiles.SelectedItem as RdpBookmark;
+        var matchesBookmark = selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase);
+        var existingTab = FindOpenSession(host,
+            matchesBookmark ? selectedBookmark!.Port : 3389,
+            matchesBookmark ? selectedBookmark!.GatewayHost : "",
+            matchesBookmark ? selectedBookmark!.SshJumpHost : "");
+        if (existingTab is not null)
+        {
+            switch (AskExistingSessionAction(existingTab))
+            {
+                case ExistingSessionAction.GoToTab:
+                    ShowSession(existingTab);
+                    return;
+                case ExistingSessionAction.Cancel:
+                    return;
+            }
+        }
         if (selectedBookmark is { IsCoordinatorManaged: true }
             && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase)
             && !await ConfirmCoordinatorConnectionAsync(selectedBookmark))
@@ -1422,6 +1438,86 @@ public partial class MainWindow : Window, IInterTabClient
         : duration.TotalHours >= 1
             ? $"{(int)duration.TotalHours}h {duration.Minutes}m"
             : $"{Math.Max(1, (int)duration.TotalMinutes)}m";
+
+    private enum ExistingSessionAction { GoToTab, ConnectAgain, Cancel }
+
+    /// <summary>
+    /// Finds a tab in any TeamConnect window that targets the same endpoint: host, port, SSH jump host and
+    /// (without a jump host) RD Gateway. The user name is deliberately not compared. Connected tabs come first.
+    /// </summary>
+    private static SessionTab? FindOpenSession(string host, int port, string gatewayHost, string sshJumpHost)
+    {
+        static string Normalize(string? value) => (value ?? "").Trim();
+        var jumpHost = Normalize(sshJumpHost);
+        var gateway = jumpHost.Length > 0 ? "" : Normalize(gatewayHost);
+        return OpenWindows
+            .SelectMany(window => window._sessions)
+            .Where(tab => string.Equals(Normalize(tab.Host), host, StringComparison.OrdinalIgnoreCase)
+                && tab.Port == port
+                && string.Equals(Normalize(tab.SshJumpHost), jumpHost, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Normalize(tab.SshJumpHost).Length > 0 ? "" : Normalize(tab.GatewayHost), gateway, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(tab => tab.IsConnected)
+            .ThenByDescending(tab => tab.IsConnecting)
+            .FirstOrDefault();
+    }
+
+    private static void ShowSession(SessionTab tab)
+    {
+        var window = tab.OwnerWindow;
+        if (window.WindowState == WindowState.Minimized)
+            window.WindowState = window._lastNonMinimizedState;
+        window.Activate();
+        if (window._sessionItems.TryGetValue(tab, out var tabItem))
+            window.SessionsTabs.SelectedItem = tabItem;
+        window.StatusText.Text = $"Switched to the open connection · {tab.Title}";
+    }
+
+    private ExistingSessionAction AskExistingSessionAction(SessionTab existing)
+    {
+        var state = existing.IsConnected ? "is connected" : existing.IsConnecting ? "is connecting" : "is open but not connected";
+        var user = string.IsNullOrWhiteSpace(existing.Username) ? "" : $" as {existing.Username}";
+        var where = ReferenceEquals(existing.OwnerWindow, this) ? "" : " in another TeamConnect window";
+        var dialog = new Window
+        {
+            Title = "Connection already open",
+            Owner = this,
+            Width = 500,
+            SizeToContent = SizeToContent.Height,
+            MinWidth = 440,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Background = (WpfBrush)FindResource("PanelBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
+        };
+        var layout = new StackPanel { Margin = new Thickness(22) };
+        layout.Children.Add(new TextBlock { Text = $"{existing.Title} is already open", TextWrapping = TextWrapping.Wrap, FontSize = 18, FontWeight = FontWeights.SemiBold });
+        layout.Children.Add(new TextBlock
+        {
+            Text = $"A tab for {existing.Host}:{existing.Port}{user} {state}{where}.\n\n" +
+                "Go to that tab, or open another connection in a new tab? A second connection with the same user usually takes over the session from the first tab.",
+            Foreground = (WpfBrush)FindResource("MutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 10, 0, 14)
+        });
+        var result = ExistingSessionAction.Cancel;
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
+        var cancel = new WpfButton { Content = "Cancel", MinWidth = 86, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        var connectAgain = new WpfButton { Content = "Connect again", MinWidth = 120, Margin = new Thickness(0, 0, 8, 0) };
+        var goToTab = new WpfButton { Content = "Go to tab", MinWidth = 110, IsDefault = true };
+        goToTab.SetResourceReference(BackgroundProperty, "AccentBrush");
+        goToTab.Foreground = WpfBrushes.White;
+        goToTab.BorderThickness = new Thickness(0);
+        connectAgain.Click += (_, _) => { result = ExistingSessionAction.ConnectAgain; dialog.Close(); };
+        goToTab.Click += (_, _) => { result = ExistingSessionAction.GoToTab; dialog.Close(); };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(connectAgain);
+        buttons.Children.Add(goToTab);
+        layout.Children.Add(buttons);
+        dialog.Content = layout;
+        dialog.Loaded += (_, _) => goToTab.Focus();
+        dialog.ShowDialog();
+        return result;
+    }
 
     private bool ConfirmConnectionWarning(string title, string message)
     {

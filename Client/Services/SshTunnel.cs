@@ -239,7 +239,7 @@ internal sealed class SshTunnel : IDisposable
 
 
     /// <summary>Test hook only (set via reflection by test harnesses); not configurable by users.</summary>
-    private static string? _sshPathOverride;
+    private static string? _sshPathOverride = null;
 
     private static string? FindSsh()
     {
