@@ -18,7 +18,8 @@ public partial class App : System.Windows.Application
         ["StatusUnknownBrush"] = "#E6C978", ["StatusOfflineBrush"] = "#F08080", ["StatusBusyBrush"] = "#FFB86B", ["ReservationBrush"] = "#3A3322",
         ["ReservationHeaderBrush"] = "#F3D28B", ["ReservationTextBrush"] = "#F4E6C7", ["FolderAccentBrush"] = "#8FB1FF", ["FolderLocalBrush"] = "#FFCA70",
         ["FolderCountBrush"] = "#364053", ["FolderCountTextBrush"] = "#D7DEEB", ["DialogIconBrush"] = "#25365A", ["DialogIconForegroundBrush"] = "#91ABF7",
-        ["DialogDetailBrush"] = "#9AA2B2"
+        ["DialogDetailBrush"] = "#9AA2B2", ["TagBrush"] = "#243049", ["TagBorderBrush"] = "#34446A", ["TagHoverBorderBrush"] = "#6E8FD8",
+        ["TagTextBrush"] = "#AFC4FF"
     };
 
     private static readonly IReadOnlyDictionary<string, string> LightPalette = new Dictionary<string, string>
@@ -33,7 +34,8 @@ public partial class App : System.Windows.Application
         ["StatusUnknownBrush"] = "#8A6812", ["StatusOfflineBrush"] = "#B93E48", ["StatusBusyBrush"] = "#A85B0A", ["ReservationBrush"] = "#FFF3D6",
         ["ReservationHeaderBrush"] = "#76550A", ["ReservationTextBrush"] = "#4B390E", ["FolderAccentBrush"] = "#365FAF", ["FolderLocalBrush"] = "#93620B",
         ["FolderCountBrush"] = "#E9EDF3", ["FolderCountTextBrush"] = "#465164", ["DialogIconBrush"] = "#E5EDFF", ["DialogIconForegroundBrush"] = "#4169C8",
-        ["DialogDetailBrush"] = "#626D7D"
+        ["DialogDetailBrush"] = "#626D7D", ["TagBrush"] = "#EDF2FF", ["TagBorderBrush"] = "#CCD9F6", ["TagHoverBorderBrush"] = "#7798D0",
+        ["TagTextBrush"] = "#3A5DB5"
     };
 
     protected override void OnStartup(StartupEventArgs e)

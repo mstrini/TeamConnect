@@ -1,10 +1,16 @@
 using System.Security.Claims;
 using System.Security.Principal;
+using Microsoft.AspNetCore.Authentication.Negotiate;
 using Microsoft.AspNetCore.Server.IISIntegration;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Configuration.AddJsonFile("coordinator.json", optional: false, reloadOnChange: true);
+// Production (IIS) requires coordinator.json. For local testing (F5 / dotnet run, environment Development)
+// coordinator.Development.json is used instead, so a real coordinator.json next to the sources is not mixed in.
+var isLocalDevelopment = builder.Environment.IsDevelopment();
+var useDevelopmentCatalog = isLocalDevelopment
+    && File.Exists(Path.Combine(builder.Environment.ContentRootPath, "coordinator.Development.json"));
+builder.Configuration.AddJsonFile(useDevelopmentCatalog ? "coordinator.Development.json" : "coordinator.json", optional: false, reloadOnChange: true);
 builder.Host.UseSerilog((context, _, loggerConfiguration) =>
 {
     var configuredDirectory = context.Configuration["FileLogging:Directory"] ?? "logs";
@@ -23,7 +29,11 @@ builder.Host.UseSerilog((context, _, loggerConfiguration) =>
             rollOnFileSizeLimit: true,
             retainedFileCountLimit: 10);
 });
-builder.Services.AddAuthentication(IISDefaults.AuthenticationScheme);
+// IIS performs Windows Authentication in production. Locally (Kestrel) the API authenticates the Windows user itself.
+if (isLocalDevelopment)
+    builder.Services.AddAuthentication(NegotiateDefaults.AuthenticationScheme).AddNegotiate();
+else
+    builder.Services.AddAuthentication(IISDefaults.AuthenticationScheme);
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<CoordinatorAgentHeartbeatStore>();
 builder.Services.AddSingleton<CoordinatorAgentLinkRegistry>();
@@ -64,6 +74,7 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
                     GatewayUsageMethod = machine.GatewayUsageMethod,
                     RedirectClipboard = machine.RedirectClipboard,
                     KeyboardHookMode = machine.KeyboardHookMode,
+                    Tags = (machine.Tags ?? []).Where(tag => !string.IsNullOrWhiteSpace(tag)).Select(tag => tag.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Take(12).ToList(),
                     Status = state.Status,
                     ConnectedUser = state.ConnectedUser,
                     ClientName = state.ClientName,
@@ -236,6 +247,7 @@ public sealed class CoordinatorMachineConfiguration
     public int GatewayUsageMethod { get; set; } = 2;
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 1;
+    public List<string> Tags { get; set; } = [];
     public string Status { get; set; } = "Unknown";
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";
@@ -266,6 +278,7 @@ public sealed class CoordinatorMachineResponse
     public int GatewayUsageMethod { get; set; }
     public bool RedirectClipboard { get; set; }
     public int KeyboardHookMode { get; set; }
+    public List<string> Tags { get; set; } = [];
     public string Status { get; set; } = "Unknown";
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";

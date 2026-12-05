@@ -146,6 +146,8 @@ Check the Coordinator application log for a mutually authenticated connection an
 
 Install the client with `TeamConnect.Client-win-Setup.exe` (or extract `TeamConnect.Client-win-Portable.zip` to a trusted location and run `TeamConnect.exe`). The client package is self-contained for Windows x64; Windows Remote Desktop ActiveX components must still be available on the client OS. Configure the Coordinator HTTPS URL in the client. The signed-in Windows account must belong to a group allowed by the corresponding folder's `AllowedGroupSids`.
 
+Bookmarks and shared desktops can carry tags, shown as small labels on the tiles. Edit local tags in the bookmark dialog (comma-separated); for shared desktops, set `"Tags": [ "build", "windows 11" ]` on the machine entry in `coordinator.json`. The search box matches tags as well; several words must all match, `#tag` searches tags only, and clicking a tag on a tile filters by it.
+
 Before connecting to a shared desktop, the client asks the Coordinator, which in turn asks the machine's Agent for its current state over the existing mutually authenticated connection (the Agent accepts only this status request and answers within milliseconds; older Agents fall back to the last heartbeat after 3 seconds). The Coordinator also remembers for two minutes who has just started connecting, so two users who connect at nearly the same moment are warned about each other. If the desktop is in use by someone else, someone is just connecting, or a reservation message is set, the client shows a warning and connects only after confirmation. Update the Coordinator and the Agents together to get live checks; the client falls back to the last known catalog status when the Coordinator is older or unreachable.
 
 The Coordinator shares catalog metadata and status, not an RDP tunnel. When a user selects a tile, the client connects to the configured RDP host directly; client-to-RDP reachability and RDP credentials remain separate requirements.
@@ -155,6 +157,17 @@ The Coordinator shares catalog metadata and status, not an RDP tunnel. When a us
 A tag `vX.Y.Z-preview.N` creates a GitHub **pre-release**; a stable `vX.Y.Z` tag creates a normal release. Both include client, Coordinator, Agent, and installation-guide ZIP assets. The API and Agent status are in memory. Agent heartbeats show status only and do not reserve a machine or prevent multiple RDP connections. Keep this repository and all deployment artifacts restricted to authorized users.
 
 See [Coordinator details](Coordinator/README.md) and [Agent details](Coordinator.Agent/README.md).
+
+## Testing the Coordinator locally
+
+The Coordinator can run on a developer workstation without IIS, certificates or Agents:
+
+1. Open `TeamConnect.slnx` in Visual Studio, select `TeamConnect.Coordinator.Api` as startup project and press **F5** (or run `dotnet run --project Coordinator`). The API starts on `http://localhost:57086` and opens `/health`.
+2. In the TeamConnect client, set the coordinator URL to `http://localhost:57086` (plain HTTP is accepted only for localhost).
+
+In this local mode (environment `Development`) the API authenticates your Windows account itself instead of relying on IIS, and loads `Coordinator/coordinator.Development.json` instead of `coordinator.json`. That file grants access to all authenticated users (`S-1-5-11`) and contains three sample desktops (free, in use with a connected user, untagged) with tags, so tiles, search, reservation messages and the connect warning can be tried immediately. Edit it freely for experiments; it is reloaded on save and never included in published packages. Connecting to the sample hosts fails by design; replace a `Host` with a real machine to test an RDP connection. Reservation messages are stored in `Coordinator/bin/Debug/.../logs/reservations.json`.
+
+For production, do not publish from Visual Studio; use the packages from the GitHub release, which the release workflow builds from a tag.
 
 ## License
 

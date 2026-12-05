@@ -23,6 +23,7 @@ public sealed class CoordinatorMachine
     public int GatewayUsageMethod { get; set; } = 2;
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 1;
+    public List<string> Tags { get; set; } = [];
     public string Status { get; set; } = "Unknown";
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";

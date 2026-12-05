@@ -1,0 +1,42 @@
+{
+  "FileLogging": {
+    "Directory": "logs"
+  },
+  "Catalog": {
+    "Folders": [
+      {
+        "Id": "local-test",
+        "Name": "Local test",
+        "AllowedGroupSids": [
+          "S-1-5-11"
+        ],
+        "Machines": [
+          {
+            "Id": "0f8f6d3e-6a1c-4f62-9d1e-2b7c5a1e0001",
+            "Name": "Free test desktop",
+            "Host": "free-desktop.example.invalid",
+            "Tags": [ "test", "windows 11", "gpu" ],
+            "Status": "Free"
+          },
+          {
+            "Id": "0f8f6d3e-6a1c-4f62-9d1e-2b7c5a1e0002",
+            "Name": "Busy test desktop",
+            "Host": "busy-desktop.example.invalid",
+            "Tags": [ "test", "office" ],
+            "Status": "InUse",
+            "ConnectedUser": "CONTOSO\\jdoe",
+            "ClientName": "LAPTOP-42",
+            "ConnectedSince": "2026-12-01T08:00:00Z",
+            "IdleSeconds": 900
+          },
+          {
+            "Id": "0f8f6d3e-6a1c-4f62-9d1e-2b7c5a1e0003",
+            "Name": "Untagged test desktop",
+            "Host": "untagged-desktop.example.invalid",
+            "Status": "Unknown"
+          }
+        ]
+      }
+    ]
+  }
+}

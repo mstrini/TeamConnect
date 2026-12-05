@@ -28,6 +28,7 @@
             "GatewayUsageMethod": 2,
             "RedirectClipboard": true,
             "KeyboardHookMode": 1,
+            "Tags": [ "build", "windows 11" ],
             "Status": "Unknown",
             "ConnectedUser": "",
             "ClientName": "",

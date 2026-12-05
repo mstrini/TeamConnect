@@ -3,10 +3,11 @@
     "TeamConnect.Coordinator.Api": {
       "commandName": "Project",
       "launchBrowser": true,
+      "launchUrl": "health",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       },
-      "applicationUrl": "https://localhost:57085;http://localhost:57086"
+      "applicationUrl": "http://localhost:57086;https://localhost:57085"
     }
   }
 }

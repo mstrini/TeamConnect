@@ -45,6 +45,10 @@
         <SolidColorBrush x:Key="DialogIconBrush" Color="#25365A" />
         <SolidColorBrush x:Key="DialogIconForegroundBrush" Color="#91ABF7" />
         <SolidColorBrush x:Key="DialogDetailBrush" Color="#9AA2B2" />
+        <SolidColorBrush x:Key="TagBrush" Color="#243049" />
+        <SolidColorBrush x:Key="TagBorderBrush" Color="#34446A" />
+        <SolidColorBrush x:Key="TagHoverBorderBrush" Color="#6E8FD8" />
+        <SolidColorBrush x:Key="TagTextBrush" Color="#AFC4FF" />
         <Style TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
             <Setter Property="Background" Value="{DynamicResource ButtonBackgroundBrush}" />

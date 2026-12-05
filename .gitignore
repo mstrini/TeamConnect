@@ -9,6 +9,7 @@
 *.user
 *.userosscache
 *.sln.docstates
+**/Properties/PublishProfiles/
 
 # IDE and local tooling
 .idea/

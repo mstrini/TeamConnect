@@ -121,6 +121,7 @@ public partial class MainWindow : Window, IInterTabClient
                 EnsureFolderExists(folder);
             foreach (var bookmark in await _bookmarkStore.LoadAsync())
             {
+                bookmark.Tags = RdpBookmark.NormalizeTags(bookmark.Tags);
                 _bookmarks.Add(bookmark);
                 EnsureFolderExists(bookmark.Folder);
             }
@@ -1091,6 +1092,7 @@ public partial class MainWindow : Window, IInterTabClient
         current.GatewayUsageMethod = updated.GatewayUsageMethod;
         current.RedirectClipboard = updated.RedirectClipboard;
         current.KeyboardHookMode = updated.KeyboardHookMode;
+        current.Tags = updated.Tags;
         EnsureFolderExists(current.Folder);
         RefreshFolderTree();
         UpdateBookmarkView();
@@ -1307,7 +1309,7 @@ public partial class MainWindow : Window, IInterTabClient
         var verificationNote = !verifiedByCoordinator
             ? "The coordinator could not be reached; this is the last known status."
             : !check.StatusVerified && check.Status != "Offline"
-                ? "The machine's agent did not answer right now; this is the last known status."
+                ? "The live status could not be confirmed by the machine's agent; this is the last known status."
                 : "";
         if (warnings.Count == 0)
         {
@@ -1444,6 +1446,12 @@ public partial class MainWindow : Window, IInterTabClient
             Text = readOnly ? existing?.CoordinatorFolderName ?? existing?.Folder ?? defaultFolder : existing?.Folder ?? defaultFolder,
             ItemsSource = _folders
         };
+        var tags = new WpfTextBox
+        {
+            Text = string.Join(", ", existing?.Tags ?? []),
+            IsReadOnly = readOnly,
+            ToolTip = $"Separate tags with commas, e.g. \"build, windows 11, gpu\". Up to {RdpBookmark.MaximumTagCount} tags."
+        };
         var gateway = new WpfTextBox { Text = existing?.GatewayHost ?? "", IsReadOnly = readOnly };
         var gatewayUsage = new WpfComboBox { IsEnabled = !readOnly };
         gatewayUsage.Items.Add(new ComboBoxItem { Content = "Use if direct connection fails", Tag = 1 });
@@ -1476,6 +1484,7 @@ public partial class MainWindow : Window, IInterTabClient
         fields.Children.Add(hostPortRow);
         AddField(fields, "Windows username", username);
         AddField(fields, "Folder", folder);
+        AddField(fields, readOnly ? "Tags" : "Tags (comma-separated, optional)", tags);
         AddField(fields, "RD Gateway (leave blank to disable)", gateway);
         AddField(fields, "RD Gateway usage", gatewayUsage);
         fields.Children.Add(clipboard);
@@ -1520,7 +1529,8 @@ public partial class MainWindow : Window, IInterTabClient
             GatewayHost = gateway.Text.Trim(),
             GatewayUsageMethod = selectedGatewayUsage,
             RedirectClipboard = clipboard.IsChecked == true,
-            KeyboardHookMode = selectedKeyboardMode
+            KeyboardHookMode = selectedKeyboardMode,
+            Tags = RdpBookmark.ParseTags(tags.Text)
         };
     }
 
@@ -1642,6 +1652,7 @@ public partial class MainWindow : Window, IInterTabClient
                         GatewayUsageMethod = Math.Clamp(machine.GatewayUsageMethod, 0, 3),
                         RedirectClipboard = machine.RedirectClipboard,
                         KeyboardHookMode = Math.Clamp(machine.KeyboardHookMode, 0, 2),
+                        Tags = RdpBookmark.NormalizeTags(machine.Tags),
                         IsCoordinatorManaged = true,
                         CoordinatorFolderName = folder.Name,
                         CoordinatorStatus = status,
@@ -1857,7 +1868,8 @@ public partial class MainWindow : Window, IInterTabClient
         GatewayHost = source.GatewayHost,
         GatewayUsageMethod = source.GatewayUsageMethod,
         RedirectClipboard = source.RedirectClipboard,
-        KeyboardHookMode = source.KeyboardHookMode
+        KeyboardHookMode = source.KeyboardHookMode,
+        Tags = [.. source.Tags]
     };
 
     private static RdpBookmark? FindBookmarkFromSource(DependencyObject? source)
@@ -1916,13 +1928,44 @@ public partial class MainWindow : Window, IInterTabClient
         return MatchesBookmarkQuery(bookmark, query);
     }
 
-    private static bool MatchesBookmarkQuery(RdpBookmark bookmark, string query) =>
-        query.Length == 0
-        || bookmark.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || bookmark.Host.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || bookmark.Username.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || bookmark.Folder.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || bookmark.CoordinatorFolderName.Contains(query, StringComparison.OrdinalIgnoreCase);
+    // Every whitespace-separated term must match (AND). "#term" matches only tags (prefix), other terms match
+    // name, host, user, folder or tags (substring).
+    private static bool MatchesBookmarkQuery(RdpBookmark bookmark, string query)
+    {
+        var tags = bookmark.Tags ?? [];
+        foreach (var term in query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (term.StartsWith('#'))
+            {
+                var tagQuery = term[1..];
+                if (tagQuery.Length > 0 && !tags.Any(tag => tag.StartsWith(tagQuery, StringComparison.OrdinalIgnoreCase)
+                    || tag.Replace(" ", "").StartsWith(tagQuery, StringComparison.OrdinalIgnoreCase)))
+                    return false;
+                continue;
+            }
+            if (!(bookmark.Label.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || bookmark.Host.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || bookmark.Username.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || bookmark.Folder.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || bookmark.CoordinatorFolderName.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || tags.Any(tag => tag.Contains(term, StringComparison.OrdinalIgnoreCase))))
+                return false;
+        }
+        return true;
+    }
+
+    private void BookmarkTag_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: string tag }) return;
+        e.Handled = true;
+        // Tags with spaces are searched without them, since terms are split on whitespace.
+        var term = "#" + tag.Replace(" ", "");
+        var current = BookmarkSearch.Text.Trim();
+        var alreadyFiltered = current.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Any(existing => string.Equals(existing, term, StringComparison.OrdinalIgnoreCase));
+        BookmarkSearch.Text = alreadyFiltered ? current : (current.Length > 0 ? $"{current} {term}" : term);
+        BookmarkSearch.CaretIndex = BookmarkSearch.Text.Length;
+    }
 
     private void EnsureFolderExists(string? folder)
     {
@@ -2125,6 +2168,7 @@ public partial class MainWindow : Window, IInterTabClient
                 bookmark.GatewayHost ??= "";
                 bookmark.GatewayUsageMethod = Math.Clamp(bookmark.GatewayUsageMethod, 0, 3);
                 bookmark.KeyboardHookMode = Math.Clamp(bookmark.KeyboardHookMode, 0, 2);
+                bookmark.Tags = RdpBookmark.NormalizeTags(bookmark.Tags);
                 EnsureFolderExists(bookmark.Folder);
                 bookmark.Order = Math.Max(bookmark.Order, _bookmarks.Where(existing => string.Equals(existing.Folder, bookmark.Folder, StringComparison.OrdinalIgnoreCase)).Select(existing => existing.Order).DefaultIfEmpty(-1).Max() + 1);
                 _bookmarks.Add(bookmark);

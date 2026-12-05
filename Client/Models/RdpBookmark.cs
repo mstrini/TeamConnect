@@ -15,6 +15,9 @@ public sealed class RdpBookmark
     public int GatewayUsageMethod { get; set; } = 2;
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 1;
+    public List<string> Tags { get; set; } = [];
+    [JsonIgnore]
+    public bool HasTags => Tags is { Count: > 0 };
     [JsonIgnore]
     public bool IsCoordinatorManaged { get; set; }
     [JsonIgnore]
@@ -54,6 +57,22 @@ public sealed class RdpBookmark
     public string CoordinatorIdleDuration => CoordinatorIdleSeconds is { } seconds
         ? FormatDuration(TimeSpan.FromSeconds(Math.Max(0, seconds)))
         : "";
+
+    public const int MaximumTagCount = 12;
+    public const int MaximumTagLength = 32;
+
+    /// <summary>Trims tags, drops a leading '#', removes empty and duplicate entries and limits count and length.</summary>
+    public static List<string> NormalizeTags(IEnumerable<string?>? tags) =>
+        (tags ?? [])
+            .Select(tag => (tag ?? "").Trim().TrimStart('#').Trim())
+            .Where(tag => tag.Length > 0 && !tag.Any(char.IsControl))
+            .Select(tag => tag.Length > MaximumTagLength ? tag[..MaximumTagLength] : tag)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(MaximumTagCount)
+            .ToList();
+
+    public static List<string> ParseTags(string? text) =>
+        NormalizeTags((text ?? "").Split([',', ';'], StringSplitOptions.RemoveEmptyEntries));
 
     private static string FormatDuration(TimeSpan duration) => duration.TotalDays >= 1
         ? $"{(int)duration.TotalDays}d {duration.Hours}h"

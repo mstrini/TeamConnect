@@ -8,7 +8,8 @@ licensed under the terms reproduced below.
 Component                                   License      Used by
 ------------------------------------------  -----------  -------------------------
 .NET Runtime, ASP.NET Core, WPF, WinForms,   MIT          Client, Coordinator, Agent
-  Microsoft.Extensions.* (self-contained)
+  Microsoft.Extensions.*, Microsoft.AspNetCore.
+  Authentication.Negotiate (self-contained)
 Dragablz                                    MIT          Client
 Velopack                                    MIT          Client (installer/updates)
 Serilog, Serilog.AspNetCore,                Apache-2.0   Coordinator, Agent
