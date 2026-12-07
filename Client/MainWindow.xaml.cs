@@ -72,6 +72,7 @@ public partial class MainWindow : Window, IInterTabClient
     private bool _fullScreenWasTopmost;
     private ResizeMode _fullScreenRestoreResizeMode;
     private double _fullScreenRestoreCaptionHeight;
+    private GridLength _fullScreenRestoreTitleRowHeight = new(34);
     private Thickness _fullScreenRestoreResizeBorder;
 
     public MainWindow() : this(false)
@@ -1009,6 +1010,7 @@ public partial class MainWindow : Window, IInterTabClient
         _fullScreenWasTopmost = Topmost;
         _fullScreenRestoreResizeMode = ResizeMode;
         _fullScreenRestoreCaptionHeight = chrome.CaptionHeight;
+        _fullScreenRestoreTitleRowHeight = MainLayout.RowDefinitions[0].Height;
         _fullScreenRestoreResizeBorder = chrome.ResizeBorderThickness;
         _fullScreenSession = tab;
         rdpHost.SetFullScreen(true);
@@ -1055,7 +1057,7 @@ public partial class MainWindow : Window, IInterTabClient
             rdpHost.SetFullScreen(false);
 
         WindowChromeArea.Visibility = Visibility.Visible;
-        MainLayout.RowDefinitions[0].Height = new GridLength(40);
+        MainLayout.RowDefinitions[0].Height = _fullScreenRestoreTitleRowHeight;
         ResizeMode = _fullScreenRestoreResizeMode;
         Topmost = _fullScreenWasTopmost;
         var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(this);
