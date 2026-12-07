@@ -311,6 +311,21 @@ public partial class MainWindow : Window, IInterTabClient
         };
         protocolIcon.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
         headerContent.Children.Add(protocolIcon);
+        if (!tab.IsSsh)
+        {
+            var keepAliveIcon = new TextBlock
+            {
+                Text = KeepAliveGlyph,
+                FontFamily = new WpfFontFamily(RdpBookmark.ProtocolIconFont),
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 1, 6, 0),
+                Visibility = Visibility.Collapsed
+            };
+            keepAliveIcon.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            tab.KeepAliveIcon = keepAliveIcon;
+            headerContent.Children.Add(keepAliveIcon);
+        }
         var titleText = new TextBlock { Text = title, MaxWidth = 105, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
         titleText.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding(nameof(System.Windows.Controls.Control.Foreground))
         {
@@ -338,9 +353,19 @@ public partial class MainWindow : Window, IInterTabClient
         var fullScreenMenuItem = new System.Windows.Controls.MenuItem { Header = "Enter full screen (F11)" };
         var tabContextMenu = new System.Windows.Controls.ContextMenu();
         tabContextMenu.Items.Add(fullScreenMenuItem);
+        var keepAliveMenuItem = new System.Windows.Controls.MenuItem
+        {
+            Header = "Keep session active",
+            IsCheckable = true,
+            ToolTip = "Sends a tiny mouse movement to the remote PC when the session has not been used for a minute, so the server does not end it as idle.",
+            Visibility = tab.IsSsh ? Visibility.Collapsed : Visibility.Visible
+        };
+        keepAliveMenuItem.Click += (_, _) => tab.OwnerWindow.SetKeepSessionActive(tab, keepAliveMenuItem.IsChecked);
+        tabContextMenu.Items.Add(keepAliveMenuItem);
         header.ContextMenu = tabContextMenu;
         header.ContextMenuOpening += (_, _) =>
         {
+            keepAliveMenuItem.IsChecked = tab.KeepSessionActive;
             tab.OwnerWindow.SessionsTabs.SelectedItem = tabItem;
             fullScreenMenuItem.Header = ReferenceEquals(tab.OwnerWindow._fullScreenSession, tab)
                 ? "Exit full screen (F11 / Esc)"
@@ -353,7 +378,69 @@ public partial class MainWindow : Window, IInterTabClient
         SessionsTabs.Items.Add(tabItem);
         SessionsTabs.SelectedItem = tabItem;
         UpdateSummary();
+        EnsureKeepAliveTimer();
         return tab;
+    }
+
+    // Keep session active ---------------------------------------------------------------------------------------
+    // A session counts as in use while its tab is selected in the active, not minimized TeamConnect window and this
+    // computer had input within the last minute. Otherwise it is nudged once a minute (see RdpActiveXHost.NudgeSession).
+    private const string KeepAliveGlyph = ""; // LightningBolt
+    private static readonly TimeSpan KeepAliveIdleTime = TimeSpan.FromMinutes(1);
+    private static DispatcherTimer? _keepAliveTimer;
+
+    private void EnsureKeepAliveTimer()
+    {
+        if (_keepAliveTimer is not null) return;
+        _keepAliveTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(10) };
+        _keepAliveTimer.Tick += (_, _) => KeepSessionsActive();
+        _keepAliveTimer.Start();
+    }
+
+    private void SetKeepSessionActive(SessionTab tab, bool enabled)
+    {
+        tab.KeepSessionActive = enabled;
+        tab.KeepAliveLastActivity = DateTime.UtcNow;
+        UpdateKeepAliveIcon(tab);
+        StatusText.Text = enabled
+            ? $"{tab.Title}: the session is kept active while you are away (a tiny mouse movement once a minute)"
+            : $"{tab.Title}: keep session active is off";
+    }
+
+    private static void UpdateKeepAliveIcon(SessionTab tab)
+    {
+        if (tab.KeepAliveIcon is not { } icon) return;
+        icon.Visibility = tab.KeepSessionActive ? Visibility.Visible : Visibility.Collapsed;
+        icon.ToolTip = tab.KeepAliveLastNudge is { } nudged
+            ? $"Keeps the session active while you are away · last nudge {nudged.ToLocalTime():HH:mm}"
+            : "Keeps the session active while you are away";
+    }
+
+    private static void KeepSessionsActive()
+    {
+        var now = DateTime.UtcNow;
+        var localIdle = NativeWindowMethods.GetLocalIdleTime();
+        foreach (var window in OpenWindows.ToArray())
+        {
+            foreach (var tab in window._sessions.ToArray())
+            {
+                if (!tab.KeepSessionActive || tab.Content is not WindowsFormsHost { Child: RdpActiveXHost rdpHost } || rdpHost.ConnectionState != 1)
+                    continue;
+                var minimized = window.WindowState == WindowState.Minimized;
+                var inUse = !minimized && window.IsActive && localIdle < KeepAliveIdleTime
+                    && window.SessionsTabs.SelectedItem is TabItem { Tag: SessionTab selected } && ReferenceEquals(selected, tab);
+                if (inUse || now - tab.KeepAliveLastActivity < KeepAliveIdleTime)
+                {
+                    if (inUse) tab.KeepAliveLastActivity = now;
+                    continue;
+                }
+                tab.KeepAliveLastActivity = now;
+                if (rdpHost.NudgeSession(minimized) is not { } sent) continue;
+                tab.KeepAliveLastNudge = now;
+                UpdateKeepAliveIcon(tab);
+                System.Diagnostics.Debug.WriteLine($"Keep-alive: nudged {tab.Title} ({sent})");
+            }
+        }
     }
 
     private void NewSession_Click(object sender, RoutedEventArgs e)
@@ -434,8 +521,10 @@ public partial class MainWindow : Window, IInterTabClient
             tab.GatewayUsageMethod = selectedBookmark.GatewayUsageMethod;
             tab.RedirectClipboard = selectedBookmark.RedirectClipboard;
             tab.KeyboardHookMode = selectedBookmark.KeyboardHookMode;
+            tab.KeepSessionActive = selectedBookmark.KeepSessionActive && !selectedBookmark.IsSsh;
             tab.SshJumpHost = selectedBookmark.SshJumpHost;
             tab.Protocol = selectedBookmark.Protocol;
+            UpdateKeepAliveIcon(tab);
         }
         await StartSessionAsync(tab, password);
         await SaveBookmarkForConnectionAsync(tab);
@@ -1324,6 +1413,7 @@ public partial class MainWindow : Window, IInterTabClient
         current.GatewayUsageMethod = updated.GatewayUsageMethod;
         current.RedirectClipboard = updated.RedirectClipboard;
         current.KeyboardHookMode = updated.KeyboardHookMode;
+        current.KeepSessionActive = updated.KeepSessionActive;
         current.Tags = updated.Tags;
         current.SshJumpHost = updated.SshJumpHost;
         current.Protocol = updated.Protocol;
@@ -1807,6 +1897,14 @@ public partial class MainWindow : Window, IInterTabClient
             IsEnabled = !readOnly,
             Margin = new Thickness(0, 0, 0, 12)
         };
+        var keepActive = new WpfCheckBox
+        {
+            Content = "Keep the session active while I'm away",
+            ToolTip = "Sends a tiny mouse movement to the remote PC when the session has not been used for a minute, so the server does not end it as idle. Can also be switched per tab (right-click the tab).",
+            IsChecked = existing?.KeepSessionActive ?? false,
+            IsEnabled = !readOnly,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
         var keyboardMode = new WpfComboBox { IsEnabled = !readOnly };
         keyboardMode.Items.Add(new ComboBoxItem { Content = "On this computer", Tag = 0 });
         keyboardMode.Items.Add(new ComboBoxItem { Content = "On the remote computer", Tag = 1 });
@@ -1841,6 +1939,7 @@ public partial class MainWindow : Window, IInterTabClient
         AddField(rdpOnlyFields, "RD Gateway (leave blank to disable)", gateway);
         AddField(rdpOnlyFields, "RD Gateway usage", gatewayUsage);
         rdpOnlyFields.Children.Add(clipboard);
+        rdpOnlyFields.Children.Add(keepActive);
         AddField(rdpOnlyFields, "Windows key and keyboard shortcuts", keyboardMode);
         fields.Children.Add(rdpOnlyFields);
 
@@ -1917,6 +2016,7 @@ public partial class MainWindow : Window, IInterTabClient
             GatewayUsageMethod = selectedGatewayUsage,
             RedirectClipboard = clipboard.IsChecked == true,
             KeyboardHookMode = selectedKeyboardMode,
+            KeepSessionActive = keepActive.IsChecked == true,
             Tags = RdpBookmark.ParseTags(tags.Text),
             SshJumpHost = jumpHostText,
             Protocol = selectedProtocol
@@ -2260,6 +2360,7 @@ public partial class MainWindow : Window, IInterTabClient
         GatewayUsageMethod = source.GatewayUsageMethod,
         RedirectClipboard = source.RedirectClipboard,
         KeyboardHookMode = source.KeyboardHookMode,
+        KeepSessionActive = source.KeepSessionActive,
         Tags = [.. source.Tags],
         SshJumpHost = source.SshJumpHost,
         Protocol = source.Protocol

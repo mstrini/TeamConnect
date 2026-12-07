@@ -137,6 +137,7 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         _loginCompleted = true;
         ResizeDiagnostics?.Invoke(this, $"RDP login complete · control={Width}×{Height}, desktop={DesktopWidth}×{DesktopHeight}");
         LoginCompleted?.Invoke(this, EventArgs.Empty);
+        InputWindowWatcher.Attach(ref _inputWatcher, Handle);
         // IMsRdpClient9 can return E_UNEXPECTED during login negotiation; retry briefly afterwards.
         _resizeRetriesRemaining = 10;
         _resizeTimer.Stop();
@@ -208,6 +209,10 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         AdvancedSettings9.RedirectClipboard = redirectClipboard;
         // Keyboard input goes to the session right after connecting, without clicking into it first.
         AdvancedSettings9.GrabFocusOnConnect = true;
+        // Lets the keep-alive nudge reach the session while TeamConnect or this tab is in the background.
+        AdvancedSettings9.allowBackgroundInput = 1;
+        // Network keep-alive: stops firewalls and VPNs from dropping a quiet connection (does not count as user input).
+        AdvancedSettings9.keepAliveInterval = 60000;
         _keyboardHookPreference = Math.Clamp(keyboardHookMode, 0, 2);
         _isFullScreen = false;
         ApplyKeyboardHookMode();
@@ -251,6 +256,115 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
+    /// <summary>
+    /// Sends a minimal input to the remote session so the server does not end it as idle. Normally a 1 px mouse move
+    /// at the last position of the user's mouse in the session (nothing is typed). While the TeamConnect window is
+    /// minimized the RDP control forwards only the first such move, so then the unused F15 key is sent instead.
+    /// Returns a short description of what was sent, or null if nothing could be sent.
+    /// </summary>
+    public string? NudgeSession(bool windowMinimized)
+    {
+        if (!IsHandleCreated || Connected != 1) return null;
+        try
+        {
+            if (windowMinimized)
+            {
+                if (GetOcx() is not MSTSCLib.IMsRdpClientNonScriptable input) return null;
+                const int f15ScanCode = 0x66;
+                var keyUp = false;
+                var scanCode = f15ScanCode;
+                input.SendKeys(1, ref keyUp, ref scanCode);
+                keyUp = true;
+                input.SendKeys(1, ref keyUp, ref scanCode);
+                return "key F15";
+            }
+
+            var inputWindow = InputWindowWatcher.Attach(ref _inputWatcher, Handle);
+            if (inputWindow == IntPtr.Zero) return null;
+            var (x, y) = _inputWatcher!.LastPosition ?? (ClientSize.Width / 2, ClientSize.Height / 2);
+            // One move per nudge, alternating between the position and 1 px to the right: the control drops a move
+            // to the position it sent last.
+            _nudgeOffset = _nudgeOffset == 0 ? 1 : 0;
+            _inputWatcher.PostMouseMove(x + _nudgeOffset, y);
+            return "mouse";
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidCastException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Keep-alive nudge failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private int _nudgeOffset;
+    private InputWindowWatcher? _inputWatcher;
+
+    /// <summary>Watches the RDP control's input window to know where the user's mouse last was in the session.</summary>
+    private sealed class InputWindowWatcher : Forms.NativeWindow
+    {
+        private const int WmMouseMove = 0x0200;
+        private IntPtr _lastPosted = -1;
+
+        public (int X, int Y)? LastPosition { get; private set; }
+
+        /// <summary>Returns the current input window, (re)attaching the watcher if the control recreated it.</summary>
+        public static IntPtr Attach(ref InputWindowWatcher? watcher, IntPtr controlHandle)
+        {
+            if (watcher is { Handle: var current } && current != IntPtr.Zero && IsWindow(current))
+                return current;
+            var inputWindow = FindInputWindow(controlHandle);
+            if (inputWindow == IntPtr.Zero) return IntPtr.Zero;
+            watcher?.ReleaseHandle();
+            watcher = new InputWindowWatcher();
+            watcher.AssignHandle(inputWindow);
+            return inputWindow;
+        }
+
+        public void PostMouseMove(int x, int y)
+        {
+            _lastPosted = (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+            PostMessage(Handle, WmMouseMove, IntPtr.Zero, _lastPosted);
+        }
+
+        protected override void WndProc(ref Forms.Message m)
+        {
+            // Our own nudge must not move the remembered position, or the next nudge would repeat it.
+            if (m.Msg == WmMouseMove && m.LParam == _lastPosted)
+            {
+                _lastPosted = -1;
+            }
+            else if (m.Msg == WmMouseMove)
+            {
+                var packed = (int)(long)m.LParam;
+                LastPosition = ((short)(packed & 0xFFFF), (short)((packed >> 16) & 0xFFFF));
+            }
+            base.WndProc(ref m);
+        }
+
+        private static IntPtr FindInputWindow(IntPtr root)
+        {
+            var found = IntPtr.Zero;
+            EnumChildWindows(root, (window, _) =>
+            {
+                var name = new System.Text.StringBuilder(64);
+                GetClassName(window, name, name.Capacity);
+                if (name.ToString() != "IHWindowClass") return true;
+                found = window;
+                return false;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        private delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr parameter);
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int capacity);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr window);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+    }
+
     public void DisconnectSession()
     {
         _disconnecting = true;
@@ -264,6 +378,8 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         {
             _resizeTimer.Stop();
             _resizeTimer.Dispose();
+            _inputWatcher?.ReleaseHandle();
+            _inputWatcher = null;
             OnLoginComplete -= RdpActiveXHost_OnLoginComplete;
             OnRemoteDesktopSizeChange -= RdpActiveXHost_OnRemoteDesktopSizeChange;
             OnDisconnected -= RdpActiveXHost_OnDisconnected;

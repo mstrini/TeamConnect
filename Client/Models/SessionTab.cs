@@ -10,6 +10,12 @@ public sealed class SessionTab
     public int GatewayUsageMethod { get; set; } = 2;
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 1;
+    /// <summary>RDP only: send a small input to the session while it is not used, so the server does not end it as idle.</summary>
+    public bool KeepSessionActive { get; set; }
+    /// <summary>Last time the session was in use or nudged; the next nudge follows a minute later.</summary>
+    internal DateTime KeepAliveLastActivity { get; set; } = DateTime.UtcNow;
+    internal DateTime? KeepAliveLastNudge { get; set; }
+    internal System.Windows.Controls.TextBlock? KeepAliveIcon { get; set; }
     public string SshJumpHost { get; set; } = "";
     public string Protocol { get; set; } = RdpBookmark.RdpProtocol;
     public bool IsSsh => string.Equals(Protocol, RdpBookmark.SshProtocol, StringComparison.OrdinalIgnoreCase);

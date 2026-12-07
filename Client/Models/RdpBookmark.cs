@@ -15,6 +15,8 @@ public sealed class RdpBookmark
     public int GatewayUsageMethod { get; set; } = 2;
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 1;
+    /// <summary>RDP only: keep the remote session active while it is not used (see SessionKeepAlive).</summary>
+    public bool KeepSessionActive { get; set; }
     public List<string> Tags { get; set; } = [];
     /// <summary>"Rdp" (default) or "Ssh" for an SSH terminal.</summary>
     public string Protocol { get; set; } = RdpProtocol;
