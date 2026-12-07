@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>TeamConnect · Shared desktops</title>
+<link rel="icon" href="dashboard/logo.png">
+<link rel="stylesheet" href="dashboard/dashboard.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <img src="dashboard/logo.png" alt="" width="32" height="32">
+    <div>
+      <h1>Shared desktops</h1>
+      <p class="subtitle">TeamConnect Coordinator · read-only status</p>
+    </div>
+  </div>
+  <div class="refresh">
+    <span id="updated" class="muted">Loading…</span>
+    <button id="reload" type="button" title="Refresh now">Refresh</button>
+  </div>
+</header>
+
+<section class="summary" id="summary" aria-label="Summary"></section>
+
+<div class="toolbar">
+  <input id="filter" type="search" placeholder="Filter by name, host, user or #tag" autocomplete="off" spellcheck="false">
+</div>
+
+<div id="error" class="error" hidden></div>
+<main id="folders"></main>
+<p id="empty" class="empty" hidden></p>
+
+<footer class="muted">Updates every 30 seconds while this page is visible. Connect with the TeamConnect app.</footer>
+<script src="dashboard/dashboard.js"></script>
+</body>
+</html>

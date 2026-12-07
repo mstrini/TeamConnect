@@ -45,7 +45,7 @@ Restrict TCP 8467 at network firewalls to the Coordinator's fixed address(es). T
 1. On a Windows Server, install IIS, enable Windows Authentication, disable Anonymous Authentication for the site, and install the ASP.NET Core Hosting Bundle to provide IIS's ASP.NET Core Module (ANCM). The API package is self-contained for `win-x64`, so no separate .NET runtime installation is needed for TeamConnect. Configure an HTTPS binding and a certificate trusted by client computers.
 2. Extract `TeamConnect-Coordinator-win-x64.zip` to the IIS site's application directory. IIS starts the bundled `TeamConnect.Coordinator.Api.exe`; do not change `web.config` back to `dotnet` plus a DLL. Keep the included `coordinator.example.json` as a template; copy it to `coordinator.json` beside the published API. The example is not production-ready.
 3. Set each folder's `AllowedGroupSids` to the SID of its AD security group, and replace example machine IDs, names, RDP hostnames, and values. Empty group lists deny catalog access. Do not put RDP passwords in this file.
-4. Secure `coordinator.json` to administrators and the IIS application-pool identity. The `/health` endpoint is anonymous and returns no machine information; catalog access requires Windows Authentication.
+4. Secure `coordinator.json` to administrators and the IIS application-pool identity. The `/health` endpoint is anonymous and returns no machine information; the catalog and the browser status page (`/dashboard`) require Windows Authentication.
 5. The API writes structured logs to `logs` beside the published executable by default. Create that directory and grant the IIS application-pool identity Modify permission before starting the site, or set `FileLogging:Directory` in `coordinator.json` to a dedicated log directory and grant permission there. Logs include HTTP request summaries and Coordinator/Agent connection events; rotation retains at most 10 files of up to 10 MB each. Protect the logs as operational data.
 6. Keep the Coordinator server's HTTPS certificate for client-to-IIS access separate from the mTLS Agent certificates described below.
 
@@ -153,6 +153,10 @@ Install the client as described in the [user guide](https://github.com/mstrini/T
 Shared desktops can carry tags: set `"Tags": [ "build", "windows 11" ]` on the machine entry in `coordinator.json` (up to 12 per desktop).
 
 Before connecting to a shared desktop, the client asks the Coordinator, which asks the machine's Agent for its current state over the existing mutually authenticated connection (the Agent accepts only this status request; older Agents fall back to the last heartbeat after 3 seconds). The Coordinator also remembers for two minutes who has just started connecting, so two users connecting at nearly the same moment are warned about each other. Update the Coordinator and the Agents together to get live checks; the client falls back to the last known catalog status when the Coordinator is older or unreachable.
+
+### Status page in the browser
+
+Opening the Coordinator's HTTPS URL in a browser (for example `https://teamconnect.example.invalid/`) redirects to `/dashboard`: a read-only overview of the shared desktops with status, connected user, idle time, reservation notes and tags. It refreshes every 30 seconds while the page is visible, and right away when it becomes visible again. The page uses the same Windows Authentication and folder permissions as the client, so everyone sees only the folders their groups allow. It cannot change anything; connecting still happens in the TeamConnect app. Browsers sign in automatically when the site is in the Local intranet zone; otherwise they ask for Windows credentials.
 
 ## Operational notes
 

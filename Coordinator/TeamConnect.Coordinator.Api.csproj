@@ -12,6 +12,11 @@
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Read-only status page served at /dashboard (see DashboardEndpoints.cs). -->
+    <EmbeddedResource Include="Dashboard\**" LogicalName="Dashboard.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\docs\images\logo.png" LogicalName="Dashboard.logo.png" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Local test configuration for F5 / dotnet run only; never deployed. -->
     <Content Update="coordinator.Development.json" CopyToPublishDirectory="Never" />
   </ItemGroup>

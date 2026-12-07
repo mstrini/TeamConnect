@@ -47,6 +47,7 @@ app.UseSerilogRequestLogging();
 app.UseAuthentication();
 app.UseAuthorization();
 
+app.MapDashboard();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuration, CoordinatorAgentHeartbeatStore heartbeatStore, CoordinatorReservationStore reservationStore) =>
 {
