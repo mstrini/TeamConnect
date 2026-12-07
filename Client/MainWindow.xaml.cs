@@ -934,7 +934,8 @@ public partial class MainWindow : Window, IInterTabClient
 
     private void ResizeRdpHost(RdpActiveXHost rdpHost, WindowsFormsHost hostView)
     {
-        if (hostView.ActualWidth < 1 || hostView.ActualHeight < 1) return;
+        // A minimized window has no visible size worth sending to the remote session.
+        if (WindowState == WindowState.Minimized || hostView.ActualWidth < 1 || hostView.ActualHeight < 1) return;
         var dpi = VisualTreeHelper.GetDpi(hostView);
         var width = Math.Clamp((int)(hostView.ActualWidth * dpi.DpiScaleX), 640, 8192);
         var height = Math.Clamp((int)(hostView.ActualHeight * dpi.DpiScaleY), 480, 8192);
@@ -1208,9 +1209,12 @@ public partial class MainWindow : Window, IInterTabClient
     {
         var hasActiveSession = SessionsTabs.SelectedItem is TabItem { Tag: SessionTab session }
             && (session.IsConnected || session.IsConnecting);
+        // Keep the margin of the last visible state while minimized: changing it would resize the remote desktop
+        // twice (on minimize and on restore), which makes the RDP session flicker.
+        var visibleState = WindowState == WindowState.Minimized ? _lastNonMinimizedState : WindowState;
         SessionContentPresenter.Margin = _fullScreenSession is not null
             ? new Thickness(0)
-            : WindowState == WindowState.Normal && hasActiveSession
+            : visibleState == WindowState.Normal && hasActiveSession
             ? new Thickness(8, 0, 8, 8)
             : new Thickness(0);
     }
