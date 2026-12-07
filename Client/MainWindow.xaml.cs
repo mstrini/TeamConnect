@@ -523,15 +523,12 @@ public partial class MainWindow : Window, IInterTabClient
             tab.OwnerWindow.ResizeRdpHost(ax, hostView);
             ax.PerformLayout();
             tab.OwnerWindow.StatusText.Text = "Starting the Windows Remote Desktop client…";
-            if (string.IsNullOrEmpty(password))
+            // Without a typed password, a credential saved for TERMSRV/<host> can sign in: TeamConnect takes over only
+            // its user name; Windows itself supplies the password (TeamConnect cannot read it).
+            if (string.IsNullOrEmpty(password) && WindowsCredentialStore.ReadRemoteDesktopUserName(host) is { } savedUserName)
             {
-                var savedCredential = WindowsCredentialStore.ReadRemoteDesktopCredential(host);
-                if (savedCredential is not null)
-                {
-                    if (string.IsNullOrEmpty(username)) username = savedCredential.Value.UserName;
-                    password = savedCredential.Value.Password;
-                    tab.OwnerWindow.StatusText.Text = "Using Windows Credential Manager credentials…";
-                }
+                if (string.IsNullOrEmpty(username)) username = savedUserName;
+                tab.OwnerWindow.StatusText.Text = "Found saved Windows credentials for this computer; Windows signs in with them if allowed…";
             }
             tab.Username = username;
             ax.ConnectTo(rdpHost, rdpPort, username, password, Math.Max(640, ax.Width), Math.Max(480, ax.Height), gatewayHost, tab.GatewayUsageMethod, tab.RedirectClipboard, tab.KeyboardHookMode);

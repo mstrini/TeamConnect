@@ -3,6 +3,12 @@ using System.Runtime.InteropServices.ComTypes;
 
 namespace TeamConnect.Client.Services;
 
+/// <summary>
+/// Looks up Remote Desktop credentials saved in the Windows Credential Manager (TERMSRV/&lt;host&gt;, e.g. via cmdkey /add).
+/// These are "domain password" credentials: Windows hands only the user name to applications, never the password.
+/// The password is used by Windows itself (CredSSP in the RDP client) when it signs in, if policy allows delegating
+/// saved credentials to that computer. TeamConnect therefore only takes over the user name.
+/// </summary>
 internal static class WindowsCredentialStore
 {
     private const uint CredentialTypeDomainPassword = 2;
@@ -30,8 +36,8 @@ internal static class WindowsCredentialStore
     [DllImport("advapi32.dll", SetLastError = false)]
     private static extern void CredFree(IntPtr credential);
 
-    /// <summary>Reads the current user's saved TERMSRV credential without displaying or persisting its secret.</summary>
-    public static (string UserName, string Password)? ReadRemoteDesktopCredential(string host)
+    /// <summary>The user name of the current user's saved TERMSRV credential for the host, or null if there is none.</summary>
+    public static string? ReadRemoteDesktopUserName(string host)
     {
         foreach (var target in new[] { $"TERMSRV/{host}", $"TERMSRV/{host}:3389" })
         {
@@ -39,11 +45,7 @@ internal static class WindowsCredentialStore
             try
             {
                 var credential = Marshal.PtrToStructure<NativeCredential>(pointer);
-                var userName = Marshal.PtrToStringUni(credential.UserName) ?? "";
-                var password = credential.CredentialBlob == IntPtr.Zero || credential.CredentialBlobSize == 0
-                    ? ""
-                    : Marshal.PtrToStringUni(credential.CredentialBlob, checked((int)credential.CredentialBlobSize / sizeof(char))) ?? "";
-                return (userName, password);
+                return Marshal.PtrToStringUni(credential.UserName) ?? "";
             }
             finally
             {

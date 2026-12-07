@@ -12,7 +12,7 @@ The client checks the GitHub releases at startup and every four hours. When a ne
 
 ## Connecting
 
-Enter a computer name or IP address, optionally a user name and a password, and click **Connect**. The password is used for this session only and never stored. If it is left empty, TeamConnect uses credentials saved in the Windows Credential Manager for `TERMSRV/<host>` (for example via `cmdkey /add:TERMSRV/<host> /user:<user> /pass`), otherwise Windows asks.
+Enter a computer name or IP address, optionally a user name and a password, and click **Connect**. The password is used for this session only and never stored. If it is left empty and credentials are saved in the Windows Credential Manager for `TERMSRV/<host>` (for example via `cmdkey /add:TERMSRV/<host> /user:<user> /pass`), TeamConnect fills in their user name and Windows signs in with the saved password. TeamConnect cannot read that password; Windows keeps it to itself. Whether Windows may use it for a computer is a group policy ("Allow delegating saved credentials", for computers outside the domain the variant "with NTLM-only server authentication"). Otherwise Windows asks for the password.
 
 Each connection opens as a tab:
 
