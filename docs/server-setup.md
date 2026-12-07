@@ -174,7 +174,7 @@ A folder can be shared with several AD security groups. List all their SIDs in `
 - Membership is read from the user's Windows sign-in token, so nested groups count as well. After adding someone to a group, they need to sign in again (or wait for a new Kerberos ticket) before the change takes effect.
 - The same rule applies everywhere the folder is used: catalog, status page, reservation notes and the connect check.
 - A desktop can also appear in several folders, each with its own groups.
-- Every entry must be a valid SID. An invalid entry makes catalog requests fail for users who do not match an earlier entry of that folder, with an error in the Coordinator log, until it is fixed.
+- An entry that is not a valid SID (for example a typo) is ignored and grants no access; the other groups of the folder keep working. The Coordinator logs an error naming the invalid entry once, so check the log after editing the file.
 - `coordinator.json` is reloaded automatically when saved; no restart is needed.
 
 ### Status page in the browser

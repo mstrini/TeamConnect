@@ -43,6 +43,7 @@ var reservationDirectory = Path.GetFullPath(builder.Configuration["FileLogging:D
 builder.Services.AddSingleton(new CoordinatorReservationStore(Path.Combine(reservationDirectory, "reservations.json")));
 
 var app = builder.Build();
+InvalidGroupSids.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Catalog");
 app.UseSerilogRequestLogging();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -199,15 +200,9 @@ static bool IsAllowed(ClaimsPrincipal user, IEnumerable<string> allowedGroupSids
         var principal = new WindowsPrincipal(windowsIdentity);
         foreach (var sid in configuredSids)
         {
-            try
-            {
-                if (principal.IsInRole(new SecurityIdentifier(sid)))
-                    return true;
-            }
-            catch (ArgumentException)
-            {
-                throw new InvalidOperationException($"Coordinator configuration contains an invalid group SID: '{sid}'.");
-            }
+            // An invalid entry (e.g. a typo) never grants access, but must not break the other groups of the folder.
+            if (InvalidGroupSids.TryParse(sid) is { } securityIdentifier && principal.IsInRole(securityIdentifier))
+                return true;
         }
         return false;
     }
@@ -218,6 +213,28 @@ static bool IsAllowed(ClaimsPrincipal user, IEnumerable<string> allowedGroupSids
 }
 
 static bool IsValidStatus(string? status) => status is "Free" or "InUse" or "Reserved" or "Offline";
+
+/// <summary>Parses configured group SIDs; invalid entries are skipped and reported once in the log.</summary>
+public static class InvalidGroupSids
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Reported = new(StringComparer.OrdinalIgnoreCase);
+
+    public static Microsoft.Extensions.Logging.ILogger? Logger { get; set; }
+
+    public static SecurityIdentifier? TryParse(string sid)
+    {
+        try
+        {
+            return new SecurityIdentifier(sid.Trim());
+        }
+        catch (ArgumentException)
+        {
+            if (Reported.TryAdd(sid, 0))
+                Logger?.LogError("coordinator.json contains an invalid group SID '{Sid}' in AllowedGroupSids. It is ignored and grants no access; fix or remove it.", sid);
+            return null;
+        }
+    }
+}
 
 public sealed class CoordinatorCatalogConfiguration
 {
