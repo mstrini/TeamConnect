@@ -1376,9 +1376,10 @@ public partial class MainWindow : Window, IInterTabClient
             Title = "Reservation message",
             Owner = this,
             Width = 520,
-            Height = 330,
+            // Fits the content (with or without the "last changed" line); a manual resize then grows the text box.
+            SizeToContent = SizeToContent.Height,
             MinWidth = 440,
-            MinHeight = 280,
+            MinHeight = 300,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.CanResize,
             Background = (WpfBrush)FindResource("PanelBrush"),
@@ -1404,7 +1405,12 @@ public partial class MainWindow : Window, IInterTabClient
             TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalContentAlignment = WpfVerticalAlignment.Top,
-            MinHeight = 120,
+            // The shared dialog text box style has a fixed single-line height; this one fills its row instead.
+            Height = double.NaN,
+            VerticalAlignment = WpfVerticalAlignment.Stretch,
+            MinHeight = 140,
+            // Limits only the initial size for long notes; lifted once the dialog is shown (see Loaded below).
+            MaxHeight = 260,
             Padding = new Thickness(10)
         };
         Grid.SetRow(message, 1);
@@ -1424,7 +1430,13 @@ public partial class MainWindow : Window, IInterTabClient
         Grid.SetRow(buttons, 2);
         grid.Children.Add(buttons);
         dialog.Content = grid;
-        dialog.Loaded += (_, _) => message.Focus();
+        dialog.Loaded += (_, _) =>
+        {
+            // Keep the fitted size, then let the text box follow manual resizing.
+            dialog.SizeToContent = SizeToContent.Manual;
+            message.MaxHeight = double.PositiveInfinity;
+            message.Focus();
+        };
         return dialog.ShowDialog() == true ? message.Text : null;
     }
 
