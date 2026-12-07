@@ -1,8 +1,9 @@
 using System.Reflection;
 
 /// <summary>
-/// Read-only status page for browsers. The page and its assets contain no machine data: the page script loads
-/// /api/v1/catalog with the visitor's Windows credentials, so it shows exactly the folders the visitor may see.
+/// Status page for browsers. The page and its assets contain no machine data: the page script loads /api/v1/catalog
+/// with the visitor's Windows credentials, so it shows exactly the folders the visitor may see. Reservation notes are
+/// changed through the same API as the app (folder permission check, cross-site browser requests rejected).
 /// </summary>
 public static class DashboardEndpoints
 {

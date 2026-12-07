@@ -1338,7 +1338,7 @@ public partial class MainWindow : Window, IInterTabClient
             || !bookmark.Folder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase))
             return;
 
-        var message = PromptForReservationMessage(bookmark.CoordinatorReservationMessage);
+        var message = PromptForReservationMessage(bookmark.CoordinatorReservationMessage, bookmark.CoordinatorReservationChangedInfo);
         if (message is null) return;
         var folderId = bookmark.Folder[CoordinatorFolderPrefix.Length..];
         try
@@ -1369,7 +1369,7 @@ public partial class MainWindow : Window, IInterTabClient
         await SaveBookmarksAsync();
     }
 
-    private string? PromptForReservationMessage(string currentMessage)
+    private string? PromptForReservationMessage(string currentMessage, string changedInfo)
     {
         var dialog = new Window
         {
@@ -1392,6 +1392,8 @@ public partial class MainWindow : Window, IInterTabClient
         var heading = new StackPanel();
         heading.Children.Add(new TextBlock { Text = "Reservation message", FontSize = 20, FontWeight = FontWeights.SemiBold });
         heading.Children.Add(new TextBlock { Text = "Visible to everyone who can access this folder. Leave it empty to clear the message.", Foreground = (WpfBrush)FindResource("MutedBrush"), FontSize = 12, Margin = new Thickness(0, 5, 0, 14), TextWrapping = TextWrapping.Wrap });
+        if (!string.IsNullOrWhiteSpace(currentMessage) && changedInfo.Length > 0)
+            heading.Children.Insert(1, new TextBlock { Text = changedInfo, Foreground = (WpfBrush)FindResource("ReservationHeaderBrush"), FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap });
         grid.Children.Add(heading);
 
         var message = new WpfTextBox
@@ -1510,7 +1512,9 @@ public partial class MainWindow : Window, IInterTabClient
                 ConnectedSince = bookmark.CoordinatorConnectedSince,
                 IdleSeconds = bookmark.CoordinatorIdleSeconds,
                 IsOwnSession = string.Equals(bookmark.CoordinatorConnectedUser, $"{Environment.UserDomainName}\\{Environment.UserName}", StringComparison.OrdinalIgnoreCase),
-                ReservationMessage = bookmark.CoordinatorReservationMessage
+                ReservationMessage = bookmark.CoordinatorReservationMessage,
+                ReservationUpdatedBy = bookmark.CoordinatorReservationUpdatedBy,
+                ReservationUpdatedAt = bookmark.CoordinatorReservationUpdatedAt
             };
         }
 
@@ -1536,7 +1540,10 @@ public partial class MainWindow : Window, IInterTabClient
             warnings.Add($"• {check.PendingConnectUser}{from} started connecting{ago}.");
         }
         if (!string.IsNullOrWhiteSpace(check.ReservationMessage))
-            warnings.Add($"• Reservation: {check.ReservationMessage}");
+        {
+            var by = (check.ReservationUpdatedBy ?? "").Length > 0 ? $" (by {check.ReservationUpdatedBy})" : "";
+            warnings.Add($"• Reservation{by}: {check.ReservationMessage}");
+        }
 
         var verificationNote = !verifiedByCoordinator
             ? "The coordinator could not be reached; this is the last known status."
@@ -2028,7 +2035,9 @@ public partial class MainWindow : Window, IInterTabClient
                         CoordinatorClientName = machine.ClientName,
                         CoordinatorConnectedSince = machine.ConnectedSince,
                         CoordinatorIdleSeconds = machine.IdleSeconds,
-                        CoordinatorReservationMessage = machine.ReservationMessage
+                        CoordinatorReservationMessage = machine.ReservationMessage,
+                        CoordinatorReservationUpdatedBy = machine.ReservationUpdatedBy ?? "",
+                        CoordinatorReservationUpdatedAt = machine.ReservationUpdatedAt
                     });
                 }
             }

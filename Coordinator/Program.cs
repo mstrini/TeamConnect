@@ -65,6 +65,7 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
             Machines = folder.Machines.Select(machine =>
             {
                 var state = ResolveMachineState(machine, heartbeatStore.GetLive(machine.Id, now));
+                var reservation = Guid.TryParse(machine.Id, out var reservationMachineId) ? reservations.GetValueOrDefault(reservationMachineId) : null;
                 return new CoordinatorMachineResponse
                 {
                     Id = machine.Id,
@@ -82,10 +83,9 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
                     ClientName = state.ClientName,
                     ConnectedSince = state.ConnectedSince,
                     IdleSeconds = state.IdleSeconds,
-                    ReservationMessage = Guid.TryParse(machine.Id, out var reservationMachineId)
-                        && reservations.TryGetValue(reservationMachineId, out var reservationMessage)
-                            ? reservationMessage
-                            : ""
+                    ReservationMessage = reservation?.Message ?? "",
+                    ReservationUpdatedBy = reservation?.UpdatedBy ?? "",
+                    ReservationUpdatedAt = reservation?.UpdatedAt
                 };
             }).ToList()
         })
@@ -93,21 +93,25 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
     return Results.Ok(new CoordinatorCatalogResponse { Folders = visibleFolders });
 }).RequireAuthorization();
 app.MapPut("/api/v1/folders/{folderId}/machines/{machineId:guid}/reservation",
-    async (string folderId, Guid machineId, CoordinatorReservationUpdateRequest request, ClaimsPrincipal user, IConfiguration configuration, CoordinatorReservationStore reservationStore, CancellationToken cancellationToken) =>
+    async (string folderId, Guid machineId, CoordinatorReservationUpdateRequest request, ClaimsPrincipal user, IConfiguration configuration,
+        CoordinatorReservationStore reservationStore, ILoggerFactory loggerFactory, CancellationToken cancellationToken) =>
     {
-        var catalog = configuration.GetSection("Catalog").Get<CoordinatorCatalogConfiguration>()
-            ?? new CoordinatorCatalogConfiguration();
-        var folder = catalog.Folders.FirstOrDefault(candidate => string.Equals(candidate.Id, folderId, StringComparison.OrdinalIgnoreCase));
-        if (folder is null || !IsAllowed(user, folder.AllowedGroupSids)
-            || !folder.Machines.Any(machine => Guid.TryParse(machine.Id, out var configuredMachineId) && configuredMachineId == machineId))
+        var userName = user.Identity?.Name ?? "";
+        if (FindAllowedMachine(configuration, user, folderId, machineId) is null || userName.Length == 0)
             return Results.NotFound();
         if (request.Message is null || request.Message.Length > CoordinatorReservationUpdateRequest.MaximumLength)
             return Results.BadRequest($"Reservation messages must be no more than {CoordinatorReservationUpdateRequest.MaximumLength} characters.");
 
-        var message = request.Message.Trim();
-        await reservationStore.SetAsync(machineId, message, cancellationToken);
-        return Results.Ok(new CoordinatorReservationResponse { Message = string.IsNullOrWhiteSpace(message) ? "" : message });
-    }).RequireAuthorization();
+        var reservation = await reservationStore.SetAsync(machineId, request.Message.Trim(), userName, cancellationToken);
+        loggerFactory.CreateLogger("Reservation").LogInformation(
+            "Reservation message for machine {MachineId} {Action} by {User}.", machineId, reservation is null ? "cleared" : "set", userName);
+        return Results.Ok(new CoordinatorReservationResponse
+        {
+            Message = reservation?.Message ?? "",
+            UpdatedBy = reservation?.UpdatedBy ?? "",
+            UpdatedAt = reservation?.UpdatedAt
+        });
+    }).RequireAuthorization().AddEndpointFilter(BrowserRequestGuard.RejectCrossSite);
 app.MapPost("/api/v1/folders/{folderId}/machines/{machineId:guid}/connect-check",
     async (string folderId, Guid machineId, CoordinatorConnectCheckRequest? request, ClaimsPrincipal user, IConfiguration configuration,
         CoordinatorAgentHeartbeatStore heartbeatStore, CoordinatorAgentLinkRegistry linkRegistry, CoordinatorConnectIntentStore intentStore,
@@ -134,6 +138,7 @@ app.MapPost("/api/v1/folders/{folderId}/machines/{machineId:guid}/connect-check"
         var otherIntent = intentStore.Claim(machineId, userName, clientName, now);
         if (otherIntent is not null && string.Equals(otherIntent.User, state.ConnectedUser, StringComparison.OrdinalIgnoreCase))
             otherIntent = null; // Their session is already reported as InUse; no need to warn twice.
+        var reservation = reservationStore.GetAll().GetValueOrDefault(machineId);
 
         loggerFactory.CreateLogger("ConnectCheck").LogInformation(
             "Connect check by {User} from {ClientName} for machine {MachineId}: status {Status} (verified: {Verified}), pending connect by {PendingUser}.",
@@ -147,12 +152,14 @@ app.MapPost("/api/v1/folders/{folderId}/machines/{machineId:guid}/connect-check"
             ConnectedSince = state.ConnectedSince,
             IdleSeconds = state.IdleSeconds,
             IsOwnSession = isOwnSession,
-            ReservationMessage = reservationStore.GetAll().TryGetValue(machineId, out var reservationMessage) ? reservationMessage : "",
+            ReservationMessage = reservation?.Message ?? "",
+            ReservationUpdatedBy = reservation?.UpdatedBy ?? "",
+            ReservationUpdatedAt = reservation?.UpdatedAt,
             PendingConnectUser = otherIntent?.User ?? "",
             PendingConnectClientName = otherIntent?.ClientName ?? "",
             PendingConnectStartedAt = otherIntent?.StartedAt
         });
-    }).RequireAuthorization();
+    }).RequireAuthorization().AddEndpointFilter(BrowserRequestGuard.RejectCrossSite);
 app.MapDelete("/api/v1/folders/{folderId}/machines/{machineId:guid}/connect-intent",
     (string folderId, Guid machineId, ClaimsPrincipal user, IConfiguration configuration, CoordinatorConnectIntentStore intentStore) =>
     {
@@ -160,7 +167,7 @@ app.MapDelete("/api/v1/folders/{folderId}/machines/{machineId:guid}/connect-inte
             return Results.NotFound();
         intentStore.Release(machineId, userName);
         return Results.NoContent();
-    }).RequireAuthorization();
+    }).RequireAuthorization().AddEndpointFilter(BrowserRequestGuard.RejectCrossSite);
 
 app.Run();
 
@@ -303,6 +310,9 @@ public sealed class CoordinatorMachineResponse
     public DateTimeOffset? ConnectedSince { get; set; }
     public long? IdleSeconds { get; set; }
     public string ReservationMessage { get; set; } = "";
+    /// <summary>Windows account (DOMAIN\user) that last changed the reservation message; empty for older entries.</summary>
+    public string ReservationUpdatedBy { get; set; } = "";
+    public DateTimeOffset? ReservationUpdatedAt { get; set; }
 }
 
 public sealed class CoordinatorReservationUpdateRequest
@@ -314,6 +324,32 @@ public sealed class CoordinatorReservationUpdateRequest
 public sealed class CoordinatorReservationResponse
 {
     public string Message { get; set; } = "";
+    public string UpdatedBy { get; set; } = "";
+    public DateTimeOffset? UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// Browsers sign in to the Coordinator automatically (Windows Authentication), also when another web site sends the
+/// request. Changing endpoints therefore accept browser requests only from the Coordinator's own pages. The TeamConnect
+/// app sends neither Origin nor Sec-Fetch-Site and is not affected. Request bodies must also be JSON, which a plain
+/// HTML form on another site cannot send.
+/// </summary>
+public static class BrowserRequestGuard
+{
+    public static async ValueTask<object?> RejectCrossSite(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var request = context.HttpContext.Request;
+        var fetchSite = request.Headers["Sec-Fetch-Site"].ToString();
+        if (fetchSite.Length > 0 && !string.Equals(fetchSite, "same-origin", StringComparison.OrdinalIgnoreCase))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        var origin = request.Headers.Origin.ToString();
+        if (origin.Length > 0 && (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri)
+                || !string.Equals(originUri.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase)))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (request.ContentLength > 0 && !request.HasJsonContentType())
+            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        return await next(context);
+    }
 }
 
 public sealed record CoordinatorMachineState(string Status, string ConnectedUser, string ClientName, DateTimeOffset? ConnectedSince, long? IdleSeconds);
@@ -335,6 +371,8 @@ public sealed class CoordinatorConnectCheckResponse
     /// <summary>True when the connected session belongs to the calling user (reconnecting to it is harmless).</summary>
     public bool IsOwnSession { get; set; }
     public string ReservationMessage { get; set; } = "";
+    public string ReservationUpdatedBy { get; set; } = "";
+    public DateTimeOffset? ReservationUpdatedAt { get; set; }
     /// <summary>Another user who started connecting within the last two minutes, or empty.</summary>
     public string PendingConnectUser { get; set; } = "";
     public string PendingConnectClientName { get; set; } = "";

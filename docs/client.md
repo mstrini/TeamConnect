@@ -51,7 +51,7 @@ Right before you connect, TeamConnect asks the Coordinator for the live status o
 - someone else started connecting within the last two minutes,
 - a reservation note is set.
 
-Right-click a shared desktop and choose **Reservation message…** to leave a note for others, e.g. "Running tests until 3 pm". It is shown on the tile and in the warning; it does not lock the desktop.
+Right-click a shared desktop and choose **Reservation message…** to leave a note for others, e.g. "Running tests until 3 pm". It is shown on the tile and in the warning; it does not lock the desktop. Hover over the note to see who last changed it and when; the dialog shows this too. Notes can also be edited on the Coordinator's status page in the browser.
 
 The Coordinator only shares status. Your RDP connection still goes directly to the desktop, with your own credentials.
 

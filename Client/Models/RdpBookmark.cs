@@ -58,6 +58,29 @@ public sealed class RdpBookmark
     public bool CoordinatorHasReservationMessage => !string.IsNullOrWhiteSpace(CoordinatorReservationMessage);
     [JsonIgnore]
     public string CoordinatorReservationDisplay => CoordinatorReservationMessage;
+    [JsonIgnore]
+    public string CoordinatorReservationUpdatedBy { get; set; } = "";
+    [JsonIgnore]
+    public DateTimeOffset? CoordinatorReservationUpdatedAt { get; set; }
+    /// <summary>"Last changed by DOMAIN\user · 07.12.2026 14:32", or empty when the Coordinator does not know (older notes).</summary>
+    [JsonIgnore]
+    public string CoordinatorReservationChangedInfo => FormatReservationChange(CoordinatorReservationUpdatedBy, CoordinatorReservationUpdatedAt);
+    [JsonIgnore]
+    public string CoordinatorReservationToolTip => string.IsNullOrEmpty(CoordinatorReservationChangedInfo)
+        ? $"{CoordinatorReservationMessage}\n\nDouble-click to edit."
+        : $"{CoordinatorReservationMessage}\n\n{CoordinatorReservationChangedInfo}\nDouble-click to edit.";
+
+    public static string FormatReservationChange(string updatedBy, DateTimeOffset? updatedAt)
+    {
+        var at = updatedAt?.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture) ?? "";
+        return (updatedBy.Length > 0, at.Length > 0) switch
+        {
+            (true, true) => $"Last changed by {updatedBy} · {at}",
+            (true, false) => $"Last changed by {updatedBy}",
+            (false, true) => $"Last changed {at}",
+            _ => ""
+        };
+    }
 
     public string Label => string.IsNullOrWhiteSpace(Name) ? Host : Name;
     [JsonIgnore]

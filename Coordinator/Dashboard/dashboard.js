@@ -1,5 +1,6 @@
-// Read-only status page: loads /api/v1/catalog with the visitor's Windows credentials and refreshes it every
-// 30 seconds while the page is visible, and right away when it becomes visible again.
+// Status page: loads /api/v1/catalog with the visitor's Windows credentials and refreshes it every 30 seconds while
+// the page is visible, and right away when it becomes visible again. Reservation notes can be edited in place; the
+// API checks the folder permission and records who changed the note.
 // All data is inserted as text (never as HTML).
 (function () {
   "use strict";
@@ -16,6 +17,11 @@
   let attemptedAt = 0;
   let timer = 0;
   let loading = false;
+  let reloadRequested = false;
+  // The note being edited ({ folderId, machineId }); refreshes keep the data but do not redraw while it is open.
+  let editing = null;
+  const maximumNoteLength = 1000;
+  const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -65,7 +71,97 @@
     });
   }
 
-  function renderTile(machine, ageSeconds) {
+  function formatChanged(machine) {
+    const parts = [];
+    if (machine.reservationUpdatedBy) parts.push(`by ${machine.reservationUpdatedBy}`);
+    const at = machine.reservationUpdatedAt ? new Date(machine.reservationUpdatedAt) : null;
+    if (at && !Number.isNaN(at.getTime())) {
+      const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      parts.push(at.toDateString() === new Date().toDateString() ? `today ${time}` : `${at.toLocaleDateString()} ${time}`);
+    }
+    return parts.join(" · ");
+  }
+
+  function renderNote(machine, folder) {
+    const editable = guidPattern.test(machine.id || "");
+    if (editing && editing.machineId === machine.id && editing.folderId === folder.id) return renderEditor(machine, folder);
+    const fragment = document.createDocumentFragment();
+    if (machine.reservationMessage) {
+      const note = element("div", "note");
+      note.append(element("b", "", "Note: "), document.createTextNode(machine.reservationMessage));
+      const changed = formatChanged(machine);
+      if (changed) note.append(element("div", "note-meta", changed));
+      fragment.append(note);
+    }
+    if (editable) {
+      const edit = element("button", "link", machine.reservationMessage ? "Edit note" : "Add note");
+      edit.type = "button";
+      edit.addEventListener("click", () => { editing = { folderId: folder.id, machineId: machine.id }; render(); });
+      fragment.append(edit);
+    }
+    return fragment;
+  }
+
+  function renderEditor(machine, folder) {
+    const form = element("div", "editor");
+    const text = element("textarea");
+    text.maxLength = maximumNoteLength;
+    text.rows = 3;
+    text.placeholder = "e.g. Running tests until 3 pm";
+    text.value = machine.reservationMessage || "";
+    const hint = element("div", "note-meta", "Visible to everyone who can see this folder. Empty clears the note.");
+    const problem = element("div", "editor-error");
+    problem.hidden = true;
+    const buttons = element("div", "editor-buttons");
+    const cancel = element("button", "", "Cancel");
+    const clear = element("button", "", "Clear note");
+    const save = element("button", "primary", "Save");
+    [cancel, clear, save].forEach((button) => { button.type = "button"; });
+    if (machine.reservationMessage) buttons.append(clear);
+    buttons.append(cancel, save);
+
+    const close = () => { editing = null; render(); };
+    const submit = async (message) => {
+      [text, cancel, clear, save].forEach((control) => { control.disabled = true; });
+      problem.hidden = true;
+      try {
+        const response = await fetch(`api/v1/folders/${encodeURIComponent(folder.id)}/machines/${encodeURIComponent(machine.id)}/reservation`, {
+          method: "PUT",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ message })
+        });
+        if (!response.ok) throw new Error(response.status === 404 || response.status === 403
+          ? "You may not change notes in this folder."
+          : `The note could not be saved (HTTP ${response.status}).`);
+        const saved = await response.json();
+        machine.reservationMessage = saved.message || "";
+        machine.reservationUpdatedBy = saved.updatedBy || "";
+        machine.reservationUpdatedAt = saved.updatedAt || null;
+        editing = null;
+        render();
+        load();
+      } catch (error) {
+        problem.textContent = error instanceof TypeError ? "The Coordinator could not be reached." : error.message;
+        problem.hidden = false;
+        [text, cancel, clear, save].forEach((control) => { control.disabled = false; });
+        text.focus();
+      }
+    };
+    cancel.addEventListener("click", close);
+    clear.addEventListener("click", () => submit(""));
+    save.addEventListener("click", () => submit(text.value));
+    text.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); close(); }
+      else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(text.value); }
+    });
+    form.append(text, hint, problem, buttons);
+    setTimeout(() => { text.focus(); text.setSelectionRange(text.value.length, text.value.length); }, 0);
+    return form;
+  }
+
+  function renderTile(machine, folder, ageSeconds) {
     const status = normalizeStatus(machine.status);
     const tile = element("article", `tile status-${status}`);
     const head = element("div", "tile-head");
@@ -89,12 +185,6 @@
       if (times.length) tile.append(element("div", "detail muted", times.join(" · ")));
     }
 
-    if (machine.reservationMessage) {
-      const note = element("div", "note");
-      note.append(element("b", "", "Note: "), document.createTextNode(machine.reservationMessage));
-      tile.append(note);
-    }
-
     if (machine.tags && machine.tags.length) {
       const tags = element("div", "tags");
       machine.tags.forEach((tag) => {
@@ -105,6 +195,7 @@
       });
       tile.append(tags);
     }
+    tile.append(renderNote(machine, folder));
     return tile;
   }
 
@@ -126,7 +217,7 @@
       const head = element("div", "folder-head");
       head.append(element("h2", "", folder.name || folder.id), element("span", "count", `${machines.length} ${machines.length === 1 ? "desktop" : "desktops"}`));
       const grid = element("div", "grid");
-      machines.forEach((machine) => grid.append(renderTile(machine, ageSeconds)));
+      machines.forEach((machine) => grid.append(renderTile(machine, folder, ageSeconds)));
       section.append(head, grid);
       foldersElement.append(section);
     });
@@ -143,8 +234,10 @@
   }
 
   async function load() {
-    if (loading) return;
+    // A refresh already running may have started before a save: load once more when it ends.
+    if (loading) { reloadRequested = true; return; }
     loading = true;
+    reloadRequested = false;
     attemptedAt = Date.now();
     clearTimeout(timer);
     try {
@@ -159,13 +252,13 @@
         errorElement.hidden = true;
         foldersElement.classList.remove("stale");
         updatedElement.textContent = `Updated ${new Date(loadedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
-        render();
+        if (!editing) render();
       }
     } catch (error) {
       showError("The Coordinator could not be reached. Showing the last known state.");
     } finally {
       loading = false;
-      schedule();
+      if (reloadRequested) load(); else schedule();
     }
   }
 
@@ -181,8 +274,9 @@
     schedule();
   });
   $("reload").addEventListener("click", load);
-  filterElement.addEventListener("input", render);
-  filterElement.addEventListener("keydown", (event) => { if (event.key === "Escape") { filterElement.value = ""; render(); } });
+  // Filtering closes an open editor (its tile may disappear).
+  filterElement.addEventListener("input", () => { editing = null; render(); });
+  filterElement.addEventListener("keydown", (event) => { if (event.key === "Escape") { filterElement.value = ""; editing = null; render(); } });
 
   load();
 })();
