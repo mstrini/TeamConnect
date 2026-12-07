@@ -147,6 +147,20 @@ internal static class NativeWindowMethods
         return new IntPtr(hitTest);
     }
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
+
+    /// <summary>
+    /// Asks Windows 11 to round the window corners (and draw its thin border), or to keep them square, e.g. in full screen.
+    /// The shadow comes from the 1 px DWM frame (WindowChrome.GlassFrameThickness). No effect on Windows 10.
+    /// </summary>
+    internal static void SetRoundedCorners(IntPtr hWnd, bool rounded)
+    {
+        const int DwmwaWindowCornerPreference = 33;
+        var preference = rounded ? 2 /* DWMWCP_ROUND */ : 1 /* DWMWCP_DONOTROUND */;
+        _ = DwmSetWindowAttribute(hWnd, DwmwaWindowCornerPreference, ref preference, sizeof(int));
+    }
+
     internal static bool SetMaximizedBounds(IntPtr hWnd, IntPtr lParam)
     {
         var monitor = MonitorFromWindow(hWnd, 2);

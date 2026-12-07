@@ -947,7 +947,10 @@ public partial class MainWindow : Window, IInterTabClient
 
     private void Window_SourceInitialized(object? sender, EventArgs e)
     {
-        HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WindowProc);
+        var handle = new WindowInteropHelper(this).Handle;
+        HwndSource.FromHwnd(handle)?.AddHook(WindowProc);
+        // Windows 11 look for the custom title bar: rounded corners and thin border (the shadow comes from the DWM frame).
+        NativeWindowMethods.SetRoundedCorners(handle, rounded: true);
     }
 
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -1017,6 +1020,7 @@ public partial class MainWindow : Window, IInterTabClient
             Topmost = true;
             chrome.CaptionHeight = 0;
             chrome.ResizeBorderThickness = new Thickness(0);
+            NativeWindowMethods.SetRoundedCorners(handle, rounded: false);
             WindowChromeArea.Visibility = Visibility.Collapsed;
             MainLayout.RowDefinitions[0].Height = new GridLength(0);
             UpdateSessionContentMargin();
@@ -1060,6 +1064,7 @@ public partial class MainWindow : Window, IInterTabClient
             chrome.CaptionHeight = _fullScreenRestoreCaptionHeight;
             chrome.ResizeBorderThickness = _fullScreenRestoreResizeBorder;
         }
+        NativeWindowMethods.SetRoundedCorners(new WindowInteropHelper(this).Handle, rounded: true);
 
         WindowState = WindowState.Normal;
         if (_fullScreenRestoreBounds is { } bounds)
