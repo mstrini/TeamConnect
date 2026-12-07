@@ -1,12 +1,12 @@
 # TeamConnect Coordinator API
 
-The API serves coordinator-managed folders and machines to the current Windows user. It must be hosted behind IIS with Windows Authentication enabled and Anonymous Authentication disabled. The API filters each folder by its configured AD group SID before returning any machine names or connection details. Empty `AllowedGroupSids` lists deny access.
+The API serves coordinator-managed folders and machines to the current Windows user. It must be hosted behind IIS with Windows Authentication enabled and Anonymous Authentication disabled. The API filters each folder by its configured AD group SIDs before returning any machine names or connection details; membership in any one of a folder's groups grants access. Empty `AllowedGroupSids` lists deny access.
 
 ## Configure
 
 1. Extract the self-contained `TeamConnect-Coordinator-win-x64.zip` package to a Windows Server with IIS and the ASP.NET Core Hosting Bundle installed. The bundle supplies IIS's ASP.NET Core Module (ANCM); TeamConnect's bundled `TeamConnect.Coordinator.Api.exe` includes its .NET runtime, so no separate runtime installation is needed for this API. Use the `win-x64` package on a 64-bit Windows server.
 2. Copy `coordinator.example.json` beside `TeamConnect.Coordinator.Api.exe` as `coordinator.json`. IIS launches the bundled EXE through the included `web.config`; keep `processPath` pointing at the EXE rather than `dotnet` and a DLL.
-3. Replace the example SID and host with real values. Use the AD security-group SID (not a display name); one matching group grants access to that folder.
+3. Replace the example SID and host with real values. Use AD security-group SIDs (not display names). A folder may list several groups; membership in any one of them grants access to that folder (see [Folder access for several AD groups](../docs/server-setup.md#folder-access-for-several-ad-groups)).
 4. Configure an HTTPS binding for catalog access. The API requires Windows Authentication; `/health` is the only anonymous HTTP endpoint.
 5. In TeamConnect, choose **Coordinator** and enter the HTTPS site root. The client uses the signed-in Windows credentials and refreshes the catalog every 30 seconds. Opened in a browser, the site root redirects to `/dashboard`, a read-only status page that uses the same Windows Authentication and folder permissions.
 6. Configure `AgentTransport:CoordinatorClientCertificateSubject` and `AgentTransport:CoordinatorClientCertificateIssuer` in `coordinator.json` to match the subject and issuer of your Coordinator client certificate. The API selects the newest currently valid certificate in `Local Computer\Personal` matching both values, with a private key and Client Authentication EKU. Grant the IIS application-pool identity read access to that key and ensure CA revocation checks succeed.

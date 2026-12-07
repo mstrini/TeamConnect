@@ -51,7 +51,7 @@ Prefer not to install? Use `TeamConnect.Client-win-Portable.zip` from the [relea
 
 The client works on its own. Status of shared desktops needs two server components that an administrator sets up once:
 
-- **Coordinator:** a small web API on IIS. It lists the shared desktops per AD group and collects their status.
+- **Coordinator:** a small web API on IIS. It lists the shared desktops in folders, each visible to one or more AD groups, and collects their status.
 - **Agent:** a Windows service on each shared desktop. It reports who is logged on, over a mutually authenticated TLS connection. It accepts no commands.
 
 Setup, certificates and firewall rules are described in the **[Coordinator and Agent setup guide](docs/server-setup.md)**.

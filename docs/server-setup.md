@@ -12,7 +12,7 @@ TeamConnect clients ──HTTPS + Windows auth──► Coordinator (IIS) ──
         └──────────────────────────────────── RDP, directly ─────────────────────────────────────┘
 ```
 
-- The **Coordinator** is an ASP.NET Core API on IIS. It lists shared desktops per AD group (`coordinator.json`) and keeps their status in memory.
+- The **Coordinator** is an ASP.NET Core API on IIS. It lists shared desktops per folder, each visible to one or more AD groups (`coordinator.json`) and keeps their status in memory.
 - The **Agent** is a Windows service on each shared desktop. It reports logged-on session state, user, client name, logon time and idle time. It opens no connection itself, exposes no HTTP, shell or command endpoint, and only answers status requests from the Coordinator.
 - The client connects to the desktops **directly** via RDP; the Coordinator shares status, not a tunnel. Status shows who is connected; it does not lock a desktop.
 
@@ -44,7 +44,7 @@ Restrict TCP 8467 at network firewalls to the Coordinator's fixed address(es). T
 
 1. On a Windows Server, install IIS, enable Windows Authentication, disable Anonymous Authentication for the site, and install the ASP.NET Core Hosting Bundle to provide IIS's ASP.NET Core Module (ANCM). The API package is self-contained for `win-x64`, so no separate .NET runtime installation is needed for TeamConnect. Configure an HTTPS binding and a certificate trusted by client computers.
 2. Extract `TeamConnect-Coordinator-win-x64.zip` to the IIS site's application directory. IIS starts the bundled `TeamConnect.Coordinator.Api.exe`; do not change `web.config` back to `dotnet` plus a DLL. Keep the included `coordinator.example.json` as a template; copy it to `coordinator.json` beside the published API. The example is not production-ready.
-3. Set each folder's `AllowedGroupSids` to the SID of its AD security group, and replace example machine IDs, names, RDP hostnames, and values. Empty group lists deny catalog access. Do not put RDP passwords in this file.
+3. Set each folder's `AllowedGroupSids` to the SIDs of the AD security groups that may see it, and replace example machine IDs, names, RDP hostnames, and values. Empty group lists deny catalog access. Do not put RDP passwords in this file. See [Folder access for several AD groups](#folder-access-for-several-ad-groups).
 4. Secure `coordinator.json` to administrators and the IIS application-pool identity. The `/health` endpoint is anonymous and returns no machine information; the catalog and the browser status page (`/dashboard`) require Windows Authentication.
 5. The API writes structured logs to `logs` beside the published executable by default. Create that directory and grant the IIS application-pool identity Modify permission before starting the site, or set `FileLogging:Directory` in `coordinator.json` to a dedicated log directory and grant permission there. Logs include HTTP request summaries and Coordinator/Agent connection events; rotation retains at most 10 files of up to 10 MB each. Protect the logs as operational data.
 6. Keep the Coordinator server's HTTPS certificate for client-to-IIS access separate from the mTLS Agent certificates described below.
@@ -153,6 +153,29 @@ Install the client as described in the [user guide](https://github.com/mstrini/T
 Shared desktops can carry tags: set `"Tags": [ "build", "windows 11" ]` on the machine entry in `coordinator.json` (up to 12 per desktop).
 
 Before connecting to a shared desktop, the client asks the Coordinator, which asks the machine's Agent for its current state over the existing mutually authenticated connection (the Agent accepts only this status request; older Agents fall back to the last heartbeat after 3 seconds). The Coordinator also remembers for two minutes who has just started connecting, so two users connecting at nearly the same moment are warned about each other. Update the Coordinator and the Agents together to get live checks; the client falls back to the last known catalog status when the Coordinator is older or unreachable.
+
+### Folder access for several AD groups
+
+A folder can be shared with several AD security groups. List all their SIDs in `AllowedGroupSids`; membership in **any one** of them is enough:
+
+```json
+{
+  "Id": "engineering",
+  "Name": "Engineering lab",
+  "AllowedGroupSids": [
+    "S-1-5-21-1111111111-2222222222-3333333333-1201",
+    "S-1-5-21-1111111111-2222222222-3333333333-1202"
+  ],
+  "Machines": [ ... ]
+}
+```
+
+- Use group **SIDs**, not names. Look one up with PowerShell: `(Get-ADGroup "Engineering").SID.Value` (RSAT AD module) or `(New-Object System.Security.Principal.NTAccount("CONTOSO\Engineering")).Translate([System.Security.Principal.SecurityIdentifier]).Value`.
+- Membership is read from the user's Windows sign-in token, so nested groups count as well. After adding someone to a group, they need to sign in again (or wait for a new Kerberos ticket) before the change takes effect.
+- The same rule applies everywhere the folder is used: catalog, status page, reservation notes and the connect check.
+- A desktop can also appear in several folders, each with its own groups.
+- Every entry must be a valid SID. An invalid entry makes catalog requests fail for users who do not match an earlier entry of that folder, with an error in the Coordinator log, until it is fixed.
+- `coordinator.json` is reloaded automatically when saved; no restart is needed.
 
 ### Status page in the browser
 
