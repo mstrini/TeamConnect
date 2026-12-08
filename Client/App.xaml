@@ -49,6 +49,9 @@
         <SolidColorBrush x:Key="TagBorderBrush" Color="#34446A" />
         <SolidColorBrush x:Key="TagHoverBorderBrush" Color="#6E8FD8" />
         <SolidColorBrush x:Key="TagTextBrush" Color="#AFC4FF" />
+        <!-- Entry fields: lighter than the panels behind them and with a clearly visible frame, so they read as inputs. -->
+        <SolidColorBrush x:Key="InputFieldBrush" Color="#242A36" />
+        <SolidColorBrush x:Key="InputFieldBorderBrush" Color="#505A6E" />
         <Style TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
             <Setter Property="Background" Value="{DynamicResource ButtonBackgroundBrush}" />

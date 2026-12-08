@@ -11,6 +11,8 @@
             <Setter Property="Height" Value="40"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="{DynamicResource InputFieldBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource InputFieldBorderBrush}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
@@ -26,10 +28,35 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="InputPasswordBoxStyle" TargetType="PasswordBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource InputFieldBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource InputFieldBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="PasswordBox">
+                        <Border x:Name="PasswordBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PasswordBorder" Property="BorderBrush" Value="{DynamicResource HoverBorderBrush}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PasswordBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="PasswordBorder" Property="Opacity" Value="0.5"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="BookmarkDialogComboBoxStyle" TargetType="ComboBox">
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
-            <Setter Property="Background" Value="{DynamicResource TextBoxBackgroundBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource TextBoxBorderBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource InputFieldBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource InputFieldBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="10,6"/>
             <Setter Property="Height" Value="40"/>
@@ -237,10 +264,10 @@
                                     <Grid Grid.Row="0" Margin="0,0,0,18"><StackPanel><TextBlock Text="Connect to a desktop" FontSize="21" FontWeight="SemiBold"/><TextBlock Text="Choose a saved connection or enter a computer below." Foreground="{DynamicResource MutedBrush}" Margin="0,5,0,0"/></StackPanel></Grid>
                                     <Border Grid.Row="1" Background="{DynamicResource InputPanelBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,18">
                                         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="160"/><ColumnDefinition Width="180"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0" Margin="4,0,12,0"><TextBlock Text="COMPUTER" Foreground="{DynamicResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><TextBox x:Name="HostBox" BorderThickness="0" Padding="0" Background="Transparent" FontSize="14" KeyDown="ConnectInput_KeyDown"/></StackPanel>
-                                            <StackPanel Grid.Column="1" Margin="0,0,12,0"><TextBlock Text="USERNAME (OPTIONAL)" Foreground="{DynamicResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><TextBox x:Name="UsernameBox" BorderThickness="0" Padding="0" Background="Transparent" FontSize="13" KeyDown="ConnectInput_KeyDown"/></StackPanel>
-                                            <StackPanel Grid.Column="2" Margin="0,0,12,0"><TextBlock Text="PASSWORD (SESSION ONLY)" Foreground="{DynamicResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><PasswordBox x:Name="PasswordBox" Foreground="{DynamicResource TextBrush}" Background="Transparent" BorderThickness="0" Padding="0" FontSize="13" KeyDown="ConnectInput_KeyDown"/></StackPanel>
-                                            <Button Grid.Column="3" Content="Connect  →" Background="{DynamicResource AccentBrush}" BorderBrush="{DynamicResource AccentBrush}" FontWeight="SemiBold" Padding="16,10" VerticalAlignment="Bottom" Click="Connect_Click"/>
+                                            <StackPanel Grid.Column="0" Margin="4,0,12,0"><TextBlock Text="COMPUTER" Foreground="{DynamicResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><TextBox x:Name="HostBox" Style="{StaticResource BookmarkDialogTextBoxStyle}" FontSize="14" KeyDown="ConnectInput_KeyDown"/></StackPanel>
+                                            <StackPanel Grid.Column="1" Margin="0,0,12,0"><TextBlock Text="USERNAME (OPTIONAL)" Foreground="{DynamicResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><TextBox x:Name="UsernameBox" Style="{StaticResource BookmarkDialogTextBoxStyle}" KeyDown="ConnectInput_KeyDown"/></StackPanel>
+                                            <StackPanel Grid.Column="2" Margin="0,0,12,0"><TextBlock Text="PASSWORD (SESSION ONLY)" Foreground="{DynamicResource MutedBrush}" FontSize="9" FontWeight="Bold" Margin="0,0,0,6"/><PasswordBox x:Name="PasswordBox" Style="{StaticResource InputPasswordBoxStyle}" KeyDown="ConnectInput_KeyDown"/></StackPanel>
+                                            <Button Grid.Column="3" Content="Connect  →" Background="{DynamicResource AccentBrush}" BorderBrush="{DynamicResource AccentBrush}" FontWeight="SemiBold" Padding="16,0" Height="40" VerticalAlignment="Bottom" Click="Connect_Click"/>
                                         </Grid>
                                     </Border>
                                     <Grid Grid.Row="2"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
