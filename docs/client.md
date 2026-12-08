@@ -44,7 +44,7 @@ The search box above the folders filters all tiles:
 
 ## Shared desktops
 
-If your team runs a Coordinator, click **Coordinator** and enter its address. Shared desktops then appear under **Shared by coordinator**, in the folders your Windows account is allowed to see. Each tile shows the current status: **Available**, **In use** (by whom, from which computer, for how long, idle time), **Reserved** with a note, or **Offline**.
+If your team runs a Coordinator, click **Coordinator** and enter its address. Shared desktops then appear under **Shared by coordinator**, in the folders your Windows account is allowed to see. Each tile shows the current status: **Available**, **In use** (by whom, from which computer, for how long, idle time; the tooltip shows the logon time and when someone last connected to the session), **Reserved** with a note, or **Offline**.
 
 Right before you connect, TeamConnect asks the Coordinator for the live status of that desktop. You get a warning, and connect only after confirming, if:
 

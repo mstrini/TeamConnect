@@ -113,6 +113,7 @@ public sealed class AgentStatusServer(
                     ConnectedUser = status.ConnectedUser,
                     ClientName = status.ClientName,
                     ConnectedSince = status.ConnectedSince,
+                    LastConnectedAt = status.LastConnectedAt,
                     IdleSeconds = status.IdleSeconds,
                     RequestId = requestId
                 }, cancellationToken);
@@ -343,6 +344,7 @@ public sealed class CoordinatorAgentHeartbeat
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";
     public DateTimeOffset? ConnectedSince { get; set; }
+    public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
     public long? RequestId { get; set; }
 }

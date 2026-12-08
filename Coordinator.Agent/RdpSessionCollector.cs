@@ -58,11 +58,16 @@ public sealed class RdpSessionCollector
             ? "Unknown"
             : state is WtsConnectState.Active or WtsConnectState.Disconnected ? "InUse" : "Free";
         var connectedSince = DateTimeOffset.UtcNow;
+        DateTimeOffset? lastConnectedAt = null;
         long? idleSeconds = null;
         if (info is { } sessionInfo)
         {
             if (sessionInfo.LogonTime > 0)
                 connectedSince = FromWindowsFileTime(sessionInfo.LogonTime);
+            // ConnectTime is renewed whenever a client (re)connects to the session, e.g. when the same user takes over
+            // a disconnected session; LogonTime stays at the original sign-in.
+            if (sessionInfo.ConnectTime > 0)
+                lastConnectedAt = FromWindowsFileTime(sessionInfo.ConnectTime);
             if (sessionInfo.LastInputTime > 0 && sessionInfo.CurrentTime > 0)
                 idleSeconds = Math.Max(0, (sessionInfo.CurrentTime - sessionInfo.LastInputTime) / TimeSpan.TicksPerSecond);
         }
@@ -73,6 +78,7 @@ public sealed class RdpSessionCollector
             ConnectedUser = string.IsNullOrWhiteSpace(domain) ? userName : $"{domain}\\{userName}",
             ClientName = clientName,
             ConnectedSince = connectedSince,
+            LastConnectedAt = lastConnectedAt,
             IdleSeconds = idleSeconds
         };
     }
@@ -204,6 +210,9 @@ public sealed class RdpSessionStatus
     public string Status { get; init; } = "Free";
     public string ConnectedUser { get; init; } = "";
     public string ClientName { get; init; } = "";
+    /// <summary>When the user signed in to the session (WTS LogonTime).</summary>
     public DateTimeOffset? ConnectedSince { get; init; }
+    /// <summary>When a client last connected or reconnected to the session (WTS ConnectTime).</summary>
+    public DateTimeOffset? LastConnectedAt { get; init; }
     public long? IdleSeconds { get; init; }
 }

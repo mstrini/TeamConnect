@@ -27,6 +27,7 @@
             "ConnectedUser": "CONTOSO\\jdoe",
             "ClientName": "LAPTOP-42",
             "ConnectedSince": "2026-12-01T08:00:00Z",
+            "LastConnectedAt": "2026-12-08T07:45:00Z",
             "IdleSeconds": 900
           },
           {

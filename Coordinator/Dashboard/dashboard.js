@@ -42,6 +42,11 @@
     return `${minutes}m`;
   }
 
+  function formatPointInTime(milliseconds) {
+    const at = new Date(milliseconds).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+    return `${at} (${formatDuration((Date.now() - milliseconds) / 1000)} ago)`;
+  }
+
   function matches(machine, folderName, filter) {
     if (!filter) return true;
     const tags = machine.tags || [];
@@ -177,12 +182,20 @@
       if (machine.clientName) who.append(element("span", "muted", ` · from ${machine.clientName}`));
       tile.append(who);
       const times = [];
-      if (machine.connectedSince) {
-        const since = Date.parse(machine.connectedSince);
-        if (!Number.isNaN(since)) times.push(`connected ${formatDuration((Date.now() - since) / 1000)}`);
-      }
+      const since = machine.connectedSince ? Date.parse(machine.connectedSince) : NaN;
+      if (!Number.isNaN(since)) times.push(`session ${formatDuration((Date.now() - since) / 1000)}`);
       if (typeof machine.idleSeconds === "number") times.push(`idle ${formatDuration(machine.idleSeconds + ageSeconds)}`);
-      if (times.length) tile.append(element("div", "detail muted", times.join(" · ")));
+      // Logon time vs. last (re)connect: a user who takes over their disconnected session keeps the old logon time.
+      const lastConnected = machine.lastConnectedAt ? Date.parse(machine.lastConnectedAt) : NaN;
+      const tooltip = [];
+      if (!Number.isNaN(since)) tooltip.push(`Logged on: ${formatPointInTime(since)}`);
+      if (!Number.isNaN(lastConnected)) tooltip.push(`Last connected: ${formatPointInTime(lastConnected)}`);
+      if (tooltip.length) who.title = tooltip.join("\n");
+      if (times.length) {
+        const timesElement = element("div", "detail muted", times.join(" · "));
+        if (tooltip.length) timesElement.title = who.title;
+        tile.append(timesElement);
+      }
     }
 
     if (machine.tags && machine.tags.length) {

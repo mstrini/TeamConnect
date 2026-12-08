@@ -82,6 +82,7 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
                     ConnectedUser = state.ConnectedUser,
                     ClientName = state.ClientName,
                     ConnectedSince = state.ConnectedSince,
+                    LastConnectedAt = state.LastConnectedAt,
                     IdleSeconds = state.IdleSeconds,
                     ReservationMessage = reservation?.Message ?? "",
                     ReservationUpdatedBy = reservation?.UpdatedBy ?? "",
@@ -150,6 +151,7 @@ app.MapPost("/api/v1/folders/{folderId}/machines/{machineId:guid}/connect-check"
             ConnectedUser = state.ConnectedUser,
             ClientName = state.ClientName,
             ConnectedSince = state.ConnectedSince,
+            LastConnectedAt = state.LastConnectedAt,
             IdleSeconds = state.IdleSeconds,
             IsOwnSession = isOwnSession,
             ReservationMessage = reservation?.Message ?? "",
@@ -191,6 +193,7 @@ static CoordinatorMachineState ResolveMachineState(CoordinatorMachineConfigurati
         heartbeat?.ConnectedUser ?? (agentConfigured ? "" : machine.ConnectedUser),
         heartbeat?.ClientName ?? (agentConfigured ? "" : machine.ClientName),
         heartbeat?.ConnectedSince ?? (agentConfigured ? null : machine.ConnectedSince),
+        heartbeat?.LastConnectedAt ?? (agentConfigured ? null : machine.LastConnectedAt),
         heartbeat?.IdleSeconds ?? (agentConfigured ? null : machine.IdleSeconds));
 }
 
@@ -277,6 +280,7 @@ public sealed class CoordinatorMachineConfiguration
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";
     public DateTimeOffset? ConnectedSince { get; set; }
+    public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
 }
 
@@ -308,6 +312,7 @@ public sealed class CoordinatorMachineResponse
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";
     public DateTimeOffset? ConnectedSince { get; set; }
+    public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
     public string ReservationMessage { get; set; } = "";
     /// <summary>Windows account (DOMAIN\user) that last changed the reservation message; empty for older entries.</summary>
@@ -352,7 +357,7 @@ public static class BrowserRequestGuard
     }
 }
 
-public sealed record CoordinatorMachineState(string Status, string ConnectedUser, string ClientName, DateTimeOffset? ConnectedSince, long? IdleSeconds);
+public sealed record CoordinatorMachineState(string Status, string ConnectedUser, string ClientName, DateTimeOffset? ConnectedSince, DateTimeOffset? LastConnectedAt, long? IdleSeconds);
 
 public sealed class CoordinatorConnectCheckRequest
 {
@@ -367,6 +372,7 @@ public sealed class CoordinatorConnectCheckResponse
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";
     public DateTimeOffset? ConnectedSince { get; set; }
+    public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
     /// <summary>True when the connected session belongs to the calling user (reconnecting to it is harmless).</summary>
     public bool IsOwnSession { get; set; }

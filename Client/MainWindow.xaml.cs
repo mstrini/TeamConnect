@@ -1614,6 +1614,7 @@ public partial class MainWindow : Window, IInterTabClient
                 ConnectedUser = bookmark.CoordinatorConnectedUser,
                 ClientName = bookmark.CoordinatorClientName,
                 ConnectedSince = bookmark.CoordinatorConnectedSince,
+                LastConnectedAt = bookmark.CoordinatorLastConnectedAt,
                 IdleSeconds = bookmark.CoordinatorIdleSeconds,
                 IsOwnSession = string.Equals(bookmark.CoordinatorConnectedUser, $"{Environment.UserDomainName}\\{Environment.UserName}", StringComparison.OrdinalIgnoreCase),
                 ReservationMessage = bookmark.CoordinatorReservationMessage,
@@ -1628,8 +1629,15 @@ public partial class MainWindow : Window, IInterTabClient
             var who = check.ConnectedUser.Length > 0 ? check.ConnectedUser : "another user";
             var from = check.ClientName.Length > 0 ? $" from {check.ClientName}" : "";
             var since = check.ConnectedSince is { } connectedSince ? $" for {FormatShortDuration(DateTimeOffset.UtcNow - connectedSince)}" : "";
-            var idle = check.IdleSeconds is { } idleSeconds && idleSeconds >= 60 ? $" (idle {FormatShortDuration(TimeSpan.FromSeconds(idleSeconds))})" : "";
-            warnings.Add($"• In use by {who}{from}{since}{idle}.");
+            var details = new List<string>();
+            // Only worth mentioning when the session was taken over later than it was signed in to.
+            if (check.LastConnectedAt is { } lastConnectedAt
+                && (check.ConnectedSince is not { } loggedOnAt || lastConnectedAt - loggedOnAt >= TimeSpan.FromMinutes(1)))
+                details.Add($"last connected {FormatShortDuration(DateTimeOffset.UtcNow - lastConnectedAt)} ago");
+            if (check.IdleSeconds is { } idleSeconds && idleSeconds >= 60)
+                details.Add($"idle {FormatShortDuration(TimeSpan.FromSeconds(idleSeconds))}");
+            var extra = details.Count > 0 ? $" ({string.Join(", ", details)})" : "";
+            warnings.Add($"• In use by {who}{from}{since}{extra}.");
         }
         else if (check.Status == "Reserved")
         {
@@ -2148,6 +2156,7 @@ public partial class MainWindow : Window, IInterTabClient
                         CoordinatorConnectedUser = machine.ConnectedUser,
                         CoordinatorClientName = machine.ClientName,
                         CoordinatorConnectedSince = machine.ConnectedSince,
+                        CoordinatorLastConnectedAt = machine.LastConnectedAt,
                         CoordinatorIdleSeconds = machine.IdleSeconds,
                         CoordinatorReservationMessage = machine.ReservationMessage,
                         CoordinatorReservationUpdatedBy = machine.ReservationUpdatedBy ?? "",

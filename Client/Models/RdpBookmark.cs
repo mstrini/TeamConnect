@@ -52,6 +52,9 @@ public sealed class RdpBookmark
     public string CoordinatorClientName { get; set; } = "";
     [JsonIgnore]
     public DateTimeOffset? CoordinatorConnectedSince { get; set; }
+    /// <summary>When a client last connected or reconnected to the session; null from older Agents.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? CoordinatorLastConnectedAt { get; set; }
     [JsonIgnore]
     public long? CoordinatorIdleSeconds { get; set; }
     [JsonIgnore]
@@ -102,6 +105,22 @@ public sealed class RdpBookmark
     public string CoordinatorIdleDuration => CoordinatorIdleSeconds is { } seconds
         ? FormatDuration(TimeSpan.FromSeconds(Math.Max(0, seconds)))
         : "";
+    /// <summary>"Logged on: … / Last connected: …" for the session lines' tooltip, or null when nothing is known.</summary>
+    [JsonIgnore]
+    public string? CoordinatorSessionToolTip => FormatSessionTimes(CoordinatorConnectedSince, CoordinatorLastConnectedAt);
+
+    public static string? FormatSessionTimes(DateTimeOffset? loggedOnAt, DateTimeOffset? lastConnectedAt)
+    {
+        var lines = new List<string>();
+        if (loggedOnAt is { } logon)
+            lines.Add($"Logged on: {FormatPointInTime(logon)}");
+        if (lastConnectedAt is { } connect)
+            lines.Add($"Last connected: {FormatPointInTime(connect)}");
+        return lines.Count > 0 ? string.Join("\n", lines) : null;
+    }
+
+    private static string FormatPointInTime(DateTimeOffset value) =>
+        $"{value.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture)} ({FormatDuration(DateTimeOffset.UtcNow - value)} ago)";
 
     public const int MaximumTagCount = 12;
     public const int MaximumTagLength = 32;

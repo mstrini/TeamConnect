@@ -6,7 +6,10 @@ public sealed class CoordinatorAgentHeartbeat
     public string Status { get; set; } = "Unknown";
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";
+    /// <summary>When the user signed in to the session.</summary>
     public DateTimeOffset? ConnectedSince { get; set; }
+    /// <summary>When a client last connected or reconnected to the session; null from older Agents.</summary>
+    public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
     /// <summary>Set by the Agent when the heartbeat answers a status request from the Coordinator.</summary>
     public long? RequestId { get; set; }

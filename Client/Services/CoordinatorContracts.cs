@@ -28,6 +28,7 @@ public sealed class CoordinatorMachine
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";
     public DateTimeOffset? ConnectedSince { get; set; }
+    public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
     public string ReservationMessage { get; set; } = "";
     public string ReservationUpdatedBy { get; set; } = "";
@@ -63,6 +64,7 @@ public sealed class CoordinatorConnectCheckResponse
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";
     public DateTimeOffset? ConnectedSince { get; set; }
+    public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
     public bool IsOwnSession { get; set; }
     public string ReservationMessage { get; set; } = "";

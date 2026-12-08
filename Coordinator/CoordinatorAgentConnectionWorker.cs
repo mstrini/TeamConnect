@@ -255,13 +255,16 @@ public sealed class CoordinatorAgentConnectionWorker(
             || heartbeat.Status is not ("Free" or "InUse" or "Unknown")
             || heartbeat.ConnectedUser is null || heartbeat.ConnectedUser.Length > 256
             || heartbeat.ClientName is null || heartbeat.ClientName.Length > 256
-            || heartbeat.IdleSeconds is < 0 or > 31_536_000)
+            || heartbeat.IdleSeconds is < 0 or > 31_536_000
+            || heartbeat.LastConnectedAt is { } lastConnectedAt
+                && (lastConnectedAt > DateTimeOffset.UtcNow.AddMinutes(5) || lastConnectedAt < DateTimeOffset.UtcNow.AddYears(-1)))
             return false;
 
         if (heartbeat.Status == "Free")
             return string.IsNullOrEmpty(heartbeat.ConnectedUser)
                 && string.IsNullOrEmpty(heartbeat.ClientName)
                 && heartbeat.ConnectedSince is null
+                && heartbeat.LastConnectedAt is null
                 && heartbeat.IdleSeconds is null;
 
         if (heartbeat.Status == "Unknown")
