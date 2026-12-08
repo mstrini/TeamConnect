@@ -357,7 +357,7 @@ public partial class MainWindow : Window, IInterTabClient
         {
             Header = "Keep session active",
             IsCheckable = true,
-            ToolTip = "Sends a tiny mouse movement to the remote PC when the session has not been used for a minute, so the server does not end it as idle.",
+            ToolTip = "Sends a short Shift press and a tiny mouse movement to the remote PC once a minute while the session is not used, so the server does not end it as idle.",
             Visibility = tab.IsSsh ? Visibility.Collapsed : Visibility.Visible
         };
         keepAliveMenuItem.Click += (_, _) => tab.OwnerWindow.SetKeepSessionActive(tab, keepAliveMenuItem.IsChecked);
@@ -403,7 +403,7 @@ public partial class MainWindow : Window, IInterTabClient
         tab.KeepAliveLastActivity = DateTime.UtcNow;
         UpdateKeepAliveIcon(tab);
         StatusText.Text = enabled
-            ? $"{tab.Title}: the session is kept active while you are away (a tiny mouse movement once a minute)"
+            ? $"{tab.Title}: the session is kept active while you are away (a short Shift press and a tiny mouse movement once a minute)"
             : $"{tab.Title}: keep session active is off";
     }
 
@@ -412,8 +412,8 @@ public partial class MainWindow : Window, IInterTabClient
         if (tab.KeepAliveIcon is not { } icon) return;
         icon.Visibility = tab.KeepSessionActive ? Visibility.Visible : Visibility.Collapsed;
         icon.ToolTip = tab.KeepAliveLastNudge is { } nudged
-            ? $"Keeps the session active while you are away · last nudge {nudged.ToLocalTime():HH:mm}"
-            : "Keeps the session active while you are away";
+            ? $"Keeps the session active while you are away\nLast nudge {nudged.ToLocalTime():HH:mm:ss}: {tab.KeepAliveLastNudgeInput} ({tab.KeepAliveNudgeCount} so far)"
+            : "Keeps the session active while you are away\nNo nudge yet: the first follows one minute after the session was last used";
     }
 
     private static void KeepSessionsActive()
@@ -427,16 +427,20 @@ public partial class MainWindow : Window, IInterTabClient
                 if (!tab.KeepSessionActive || tab.Content is not WindowsFormsHost { Child: RdpActiveXHost rdpHost } || rdpHost.ConnectionState != 1)
                     continue;
                 var minimized = window.WindowState == WindowState.Minimized;
-                var inUse = !minimized && window.IsActive && localIdle < KeepAliveIdleTime
-                    && window.SessionsTabs.SelectedItem is TabItem { Tag: SessionTab selected } && ReferenceEquals(selected, tab);
+                var tabSelected = window.SessionsTabs.SelectedItem is TabItem { Tag: SessionTab selected } && ReferenceEquals(selected, tab);
+                var inUse = !minimized && window.IsActive && localIdle < KeepAliveIdleTime && tabSelected;
                 if (inUse || now - tab.KeepAliveLastActivity < KeepAliveIdleTime)
                 {
                     if (inUse) tab.KeepAliveLastActivity = now;
                     continue;
                 }
                 tab.KeepAliveLastActivity = now;
-                if (rdpHost.NudgeSession(minimized) is not { } sent) continue;
+                // A tab that is not selected keeps its connection, but its remote desktop window is hidden like a
+                // minimized one.
+                if (rdpHost.NudgeSession(hidden: minimized || !tabSelected) is not { } sent) continue;
                 tab.KeepAliveLastNudge = now;
+                tab.KeepAliveLastNudgeInput = sent;
+                tab.KeepAliveNudgeCount++;
                 UpdateKeepAliveIcon(tab);
                 System.Diagnostics.Debug.WriteLine($"Keep-alive: nudged {tab.Title} ({sent})");
             }
@@ -1908,7 +1912,7 @@ public partial class MainWindow : Window, IInterTabClient
         var keepActive = new WpfCheckBox
         {
             Content = "Keep the session active while I'm away",
-            ToolTip = "Sends a tiny mouse movement to the remote PC when the session has not been used for a minute, so the server does not end it as idle. Can also be switched per tab (right-click the tab).",
+            ToolTip = "Sends a short Shift press and a tiny mouse movement to the remote PC once a minute while the session is not used, so the server does not end it as idle. Can also be switched per tab (right-click the tab).",
             IsChecked = existing?.KeepSessionActive ?? false,
             IsEnabled = !readOnly,
             Margin = new Thickness(0, 0, 0, 12)

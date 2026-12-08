@@ -15,6 +15,9 @@ public sealed class SessionTab
     /// <summary>Last time the session was in use or nudged; the next nudge follows a minute later.</summary>
     internal DateTime KeepAliveLastActivity { get; set; } = DateTime.UtcNow;
     internal DateTime? KeepAliveLastNudge { get; set; }
+    /// <summary>What the last nudge sent, e.g. "mouse + left Shift"; shown in the tab's tooltip.</summary>
+    internal string KeepAliveLastNudgeInput { get; set; } = "";
+    internal int KeepAliveNudgeCount { get; set; }
     internal System.Windows.Controls.TextBlock? KeepAliveIcon { get; set; }
     public string SshJumpHost { get; set; } = "";
     public string Protocol { get; set; } = RdpBookmark.RdpProtocol;

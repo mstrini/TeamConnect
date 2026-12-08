@@ -257,45 +257,58 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
     }
 
     /// <summary>
-    /// Sends a minimal input to the remote session so the server does not end it as idle. Normally a 1 px mouse move
-    /// at the last position of the user's mouse in the session (nothing is typed). While the TeamConnect window is
-    /// minimized the RDP control forwards only the first such move, so then the unused F15 key is sent instead.
+    /// Sends a minimal input to the remote session so the server does not end it as idle: a short Shift key press,
+    /// alternating left and right (Shift alone types nothing), and, while the session is visible, a 1 px mouse move
+    /// at the last position of the user's mouse in the session.
+    /// <paramref name="hidden"/> is true while the window is minimized or the session's tab is not selected: the control's
+    /// window is then hidden and drops repeated mouse moves, so only the key is sent, both as a window message and
+    /// through the control's SendKeys (which may need the keyboard focus, so it is not relied on alone).
     /// Returns a short description of what was sent, or null if nothing could be sent.
     /// </summary>
-    public string? NudgeSession(bool windowMinimized)
+    public string? NudgeSession(bool hidden)
     {
         if (!IsHandleCreated || Connected != 1) return null;
+        const int leftShiftScanCode = 0x2A, rightShiftScanCode = 0x36;
+        _nudgeRightShift = !_nudgeRightShift;
+        var shiftScanCode = _nudgeRightShift ? rightShiftScanCode : leftShiftScanCode;
+        var sent = new List<string>();
         try
         {
-            if (windowMinimized)
+            var inputWindow = InputWindowWatcher.Attach(ref _inputWatcher, Handle);
+            if (inputWindow != IntPtr.Zero)
             {
-                if (GetOcx() is not MSTSCLib.IMsRdpClientNonScriptable input) return null;
-                const int f15ScanCode = 0x66;
+                if (!hidden)
+                {
+                    var (x, y) = _inputWatcher!.LastPosition ?? (ClientSize.Width / 2, ClientSize.Height / 2);
+                    // One move per nudge, alternating between the position and 1 px to the right: the control drops a
+                    // move to the position it sent last.
+                    _nudgeOffset = _nudgeOffset == 0 ? 1 : 0;
+                    _inputWatcher.PostMouseMove(x + _nudgeOffset, y);
+                    sent.Add("mouse");
+                }
+                _inputWatcher!.PostKeyPress(shiftScanCode);
+                sent.Add(_nudgeRightShift ? "right Shift" : "left Shift");
+            }
+
+            if (hidden && GetOcx() is MSTSCLib.IMsRdpClientNonScriptable input)
+            {
                 var keyUp = false;
-                var scanCode = f15ScanCode;
+                var scanCode = shiftScanCode;
                 input.SendKeys(1, ref keyUp, ref scanCode);
                 keyUp = true;
                 input.SendKeys(1, ref keyUp, ref scanCode);
-                return "key F15";
+                if (sent.Count == 0) sent.Add(_nudgeRightShift ? "right Shift" : "left Shift");
             }
-
-            var inputWindow = InputWindowWatcher.Attach(ref _inputWatcher, Handle);
-            if (inputWindow == IntPtr.Zero) return null;
-            var (x, y) = _inputWatcher!.LastPosition ?? (ClientSize.Width / 2, ClientSize.Height / 2);
-            // One move per nudge, alternating between the position and 1 px to the right: the control drops a move
-            // to the position it sent last.
-            _nudgeOffset = _nudgeOffset == 0 ? 1 : 0;
-            _inputWatcher.PostMouseMove(x + _nudgeOffset, y);
-            return "mouse";
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidCastException)
         {
             System.Diagnostics.Debug.WriteLine($"Keep-alive nudge failed: {ex.Message}");
-            return null;
         }
+        return sent.Count > 0 ? string.Join(" + ", sent) : null;
     }
 
     private int _nudgeOffset;
+    private bool _nudgeRightShift;
     private InputWindowWatcher? _inputWatcher;
 
     /// <summary>Watches the RDP control's input window to know where the user's mouse last was in the session.</summary>
@@ -323,6 +336,16 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         {
             _lastPosted = (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
             PostMessage(Handle, WmMouseMove, IntPtr.Zero, _lastPosted);
+        }
+
+        /// <summary>Posts a key down and up for the Shift key with the given scan code (0x2A left, 0x36 right).</summary>
+        public void PostKeyPress(int scanCode)
+        {
+            const int wmKeyDown = 0x0100, wmKeyUp = 0x0101, vkShift = 0x10;
+            var down = 1 | (scanCode & 0xFF) << 16;           // repeat count 1, scan code
+            var up = down | 1 << 30 | unchecked((int)0x80000000); // previous state down, transition up
+            PostMessage(Handle, wmKeyDown, vkShift, down);
+            PostMessage(Handle, wmKeyUp, vkShift, up);
         }
 
         protected override void WndProc(ref Forms.Message m)
