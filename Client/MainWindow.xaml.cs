@@ -362,10 +362,19 @@ public partial class MainWindow : Window, IInterTabClient
         };
         keepAliveMenuItem.Click += (_, _) => tab.OwnerWindow.SetKeepSessionActive(tab, keepAliveMenuItem.IsChecked);
         tabContextMenu.Items.Add(keepAliveMenuItem);
+        var typeClipboardMenuItem = new System.Windows.Controls.MenuItem
+        {
+            Header = "Type clipboard text",
+            ToolTip = "Types the text from the clipboard into the remote session as key presses, where its cursor is. Works where pasting does not, e.g. without clipboard sharing, on a lock screen or in a further remote connection.",
+            Visibility = tab.IsSsh ? Visibility.Collapsed : Visibility.Visible
+        };
+        typeClipboardMenuItem.Click += (_, _) => tab.OwnerWindow.TypeClipboardText(tab);
+        tabContextMenu.Items.Add(typeClipboardMenuItem);
         header.ContextMenu = tabContextMenu;
         header.ContextMenuOpening += (_, _) =>
         {
             keepAliveMenuItem.IsChecked = tab.KeepSessionActive;
+            typeClipboardMenuItem.Header = tab.TypingCancellation is null ? "Type clipboard text" : "Stop typing clipboard text";
             tab.OwnerWindow.SessionsTabs.SelectedItem = tabItem;
             fullScreenMenuItem.Header = ReferenceEquals(tab.OwnerWindow._fullScreenSession, tab)
                 ? "Exit full screen (F11 / Esc)"
@@ -446,6 +455,154 @@ public partial class MainWindow : Window, IInterTabClient
             }
         }
     }
+
+    // Type clipboard text --------------------------------------------------------------------------------------
+    // Types the clipboard's text into the remote session as key presses, translated with the local keyboard layout
+    // (see KeystrokePlanner). Typing stops when the tab is no longer selected, so the keys cannot end up elsewhere.
+    private static readonly TimeSpan TypingDelay = TimeSpan.FromMilliseconds(25);
+    private const int TypingConfirmLength = 200;
+
+    private async void TypeClipboardText(SessionTab tab)
+    {
+        if (tab.TypingCancellation is { } running)
+        {
+            running.Cancel();
+            return;
+        }
+        if (tab.Content is not WindowsFormsHost { Child: RdpActiveXHost rdpHost } || rdpHost.ConnectionState != 1)
+        {
+            WpfMessageBox.Show(this, "The remote desktop is not connected.", "Type clipboard text", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        string text;
+        try
+        {
+            text = System.Windows.Clipboard.ContainsText() ? System.Windows.Clipboard.GetText() : "";
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            text = ""; // Another program holds the clipboard open.
+        }
+        if (text.Length == 0)
+        {
+            WpfMessageBox.Show(this, "The clipboard holds no text.", "Type clipboard text", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (text.Length > KeystrokePlanner.MaximumLength)
+        {
+            WpfMessageBox.Show(this, $"The clipboard text is too long to type ({text.Length:N0} characters; at most {KeystrokePlanner.MaximumLength:N0}).",
+                "Type clipboard text", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (Keyboard.IsKeyToggled(Key.CapsLock))
+        {
+            // The session takes over this computer's Caps Lock state, which would swap upper and lower case.
+            WpfMessageBox.Show(this, "Caps Lock is on. Turn it off and try again, otherwise upper and lower case would be swapped.",
+                "Type clipboard text", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var layout = KeystrokePlanner.CurrentLayout;
+        var plan = KeystrokePlanner.Create(text, layout);
+        if (plan.Characters.Count == 0)
+        {
+            WpfMessageBox.Show(this, $"None of the characters in the clipboard can be typed with {KeystrokePlanner.LayoutDisplayName(layout)}.",
+                "Type clipboard text", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var lineBreaks = text.Replace("\r\n", "\n").Count(character => character is '\n' or '\r');
+        if (lineBreaks > 0 || plan.Characters.Count > TypingConfirmLength || plan.Unsupported.Length > 0)
+        {
+            var seconds = Math.Max(1, (int)Math.Ceiling(plan.Characters.Count * 0.045));
+            var details = new List<string>
+            {
+                $"{plan.Characters.Count:N0} characters will be typed where the cursor is in {tab.Title}. This takes about {seconds} s while TeamConnect stays in front; to stop, right-click the tab and choose Stop typing."
+            };
+            if (lineBreaks > 0)
+                details.Add($"The text has {lineBreaks:N0} line break{(lineBreaks == 1 ? "" : "s")}, typed as Enter: in a terminal or a form this runs commands or submits.");
+            if (plan.Unsupported.Length > 0)
+            {
+                var shown = plan.Unsupported.EnumerateRunes().Take(12).Select(rune => rune.ToString()).ToList();
+                var more = plan.Unsupported.EnumerateRunes().Count() > shown.Count ? " …" : "";
+                details.Add($"These characters have no key on {KeystrokePlanner.LayoutDisplayName(layout)} and are left out: {string.Join(" ", shown)}{more}");
+            }
+            if (!ConfirmConnectionWarning("Type the clipboard text?", string.Join("\n\n", details), "Type clipboard text", "Type text", warning: lineBreaks > 0 || plan.Unsupported.Length > 0))
+                return;
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        tab.TypingCancellation = cancellation;
+        var typed = 0;
+        string? stopReason = null;
+        try
+        {
+            // Let the menu or dialog close and give the keyboard focus back to the session first.
+            await Task.Delay(250);
+            FocusSessionContent(tab);
+            await Task.Delay(250);
+            foreach (var strokes in plan.Characters)
+            {
+                if (cancellation.IsCancellationRequested)
+                    break;
+                // The keys are real keyboard input: they must only be sent while the session has the keyboard focus,
+                // otherwise they would be typed into whatever program is in front now. A character's keys are sent
+                // in groups split after each Shift/AltGr change, with a short pause there: RDP drops a modifier that
+                // arrives in the same instant as the key it modifies.
+                if (!await TypeCharacterAsync(tab, rdpHost, strokes))
+                {
+                    stopReason = "the remote desktop no longer had the keyboard focus";
+                    break;
+                }
+                typed++;
+                await Task.Delay(TypingDelay);
+            }
+        }
+        finally
+        {
+            tab.TypingCancellation = null;
+        }
+        if (typed == plan.Characters.Count)
+        {
+            tab.OwnerWindow.StatusText.Text = $"{tab.Title}: typed {typed:N0} characters from the clipboard";
+            return;
+        }
+        var stopped = $"Typing stopped after {typed:N0} of {plan.Characters.Count:N0} characters";
+        tab.OwnerWindow.StatusText.Text = $"{tab.Title}: {stopped.ToLowerInvariant()}";
+        if (stopReason is not null)
+            WpfMessageBox.Show(tab.OwnerWindow, $"{stopped}, because {stopReason}. Keep TeamConnect in front while it types.",
+                "Type clipboard text", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private static readonly TimeSpan ModifierDelay = TimeSpan.FromMilliseconds(20);
+
+    private static async Task<bool> TypeCharacterAsync(SessionTab tab, RdpActiveXHost rdpHost, KeyStroke[] strokes)
+    {
+        var group = new List<KeyStroke>();
+        for (var index = 0; index < strokes.Length; index++)
+        {
+            group.Add(strokes[index]);
+            var last = index == strokes.Length - 1;
+            if (!last && !strokes[index].IsModifier && !strokes[index + 1].IsModifier)
+                continue;
+            if (rdpHost.ConnectionState != 1 || !IsSelectedSession(tab) || !rdpHost.TypeKeyStrokes(group))
+            {
+                // Never leave a modifier pressed on this computer or in the session.
+                var pressed = strokes.Take(index + 1 - group.Count).Where(stroke => stroke.IsModifier && !stroke.KeyUp)
+                    .Select(stroke => stroke with { KeyUp = true }).ToList();
+                if (pressed.Count > 0) rdpHost.ReleaseKeys(pressed);
+                return false;
+            }
+            group.Clear();
+            if (!last && (strokes[index].IsModifier || strokes[index + 1].IsModifier))
+                await Task.Delay(ModifierDelay);
+        }
+        return true;
+    }
+
+    private static bool IsSelectedSession(SessionTab tab) =>
+        tab.OwnerWindow.SessionsTabs.SelectedItem is TabItem { Tag: SessionTab selected } && ReferenceEquals(selected, tab);
 
     private void NewSession_Click(object sender, RoutedEventArgs e)
     {
@@ -1782,11 +1939,11 @@ public partial class MainWindow : Window, IInterTabClient
         return result;
     }
 
-    private bool ConfirmConnectionWarning(string title, string message)
+    private bool ConfirmConnectionWarning(string title, string message, string windowTitle = "Connection notice", string confirmText = "Connect anyway", bool warning = true)
     {
         var dialog = new Window
         {
-            Title = "Connection notice",
+            Title = windowTitle,
             Owner = this,
             Width = 500,
             SizeToContent = SizeToContent.Height,
@@ -1815,10 +1972,10 @@ public partial class MainWindow : Window, IInterTabClient
         var cancel = new WpfButton { Content = "Cancel", MinWidth = 86, Margin = new Thickness(0, 0, 8, 0), IsCancel = true, IsDefault = true };
         var connect = new WpfButton
         {
-            Content = "Connect anyway",
+            Content = confirmText,
             MinWidth = 130,
-            Background = new SolidColorBrush(WpfColor.FromRgb(157, 56, 67)),
-            BorderBrush = new SolidColorBrush(WpfColor.FromRgb(187, 76, 86)),
+            Background = warning ? new SolidColorBrush(WpfColor.FromRgb(157, 56, 67)) : (WpfBrush)FindResource("AccentBrush"),
+            BorderBrush = warning ? new SolidColorBrush(WpfColor.FromRgb(187, 76, 86)) : (WpfBrush)FindResource("AccentBrush"),
             Foreground = WpfBrushes.White
         };
         connect.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };

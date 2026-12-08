@@ -18,6 +18,8 @@ public sealed class SessionTab
     /// <summary>What the last nudge sent, e.g. "mouse + left Shift"; shown in the tab's tooltip.</summary>
     internal string KeepAliveLastNudgeInput { get; set; } = "";
     internal int KeepAliveNudgeCount { get; set; }
+    /// <summary>Set while clipboard text is being typed into the session; cancel it to stop.</summary>
+    internal CancellationTokenSource? TypingCancellation { get; set; }
     internal System.Windows.Controls.TextBlock? KeepAliveIcon { get; set; }
     public string SshJumpHost { get; set; } = "";
     public string Protocol { get; set; } = RdpBookmark.RdpProtocol;

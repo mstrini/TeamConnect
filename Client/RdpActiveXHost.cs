@@ -286,7 +286,9 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
                     _inputWatcher.PostMouseMove(x + _nudgeOffset, y);
                     sent.Add("mouse");
                 }
-                _inputWatcher!.PostKeyPress(shiftScanCode);
+                const int vkShift = 0x10;
+                _inputWatcher!.PostKey(new Services.KeyStroke(vkShift, shiftScanCode, false, false));
+                _inputWatcher.PostKey(new Services.KeyStroke(vkShift, shiftScanCode, false, true));
                 sent.Add(_nudgeRightShift ? "right Shift" : "left Shift");
             }
 
@@ -305,6 +307,104 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
             System.Diagnostics.Debug.WriteLine($"Keep-alive nudge failed: {ex.Message}");
         }
         return sent.Count > 0 ? string.Join(" + ", sent) : null;
+    }
+
+    /// <summary>
+    /// Types key strokes (scan codes, see KeystrokePlanner) into the remote session as real keyboard input, but only
+    /// while this control has the keyboard focus in the foreground window: otherwise the keys would go to another
+    /// program, so nothing is sent and false is returned. Real input is used because the control reconciles Shift, Ctrl
+    /// and Alt with this computer's keyboard state: posted window messages and its own SendKeys lose the modifiers.
+    /// </summary>
+    public bool TypeKeyStrokes(IReadOnlyList<Services.KeyStroke> strokes)
+    {
+        if (!IsHandleCreated || Connected != 1 || !HasKeyboardFocus()) return false;
+        return SendInput(strokes);
+    }
+
+    /// <summary>Releases keys (key-up strokes) wherever the focus is now, so that no modifier stays pressed.</summary>
+    public void ReleaseKeys(IReadOnlyList<Services.KeyStroke> keyUps) =>
+        SendInput(keyUps.Where(stroke => stroke.KeyUp).ToList());
+
+    private static bool SendInput(IReadOnlyList<Services.KeyStroke> strokes)
+    {
+        if (strokes.Count == 0) return true;
+        var inputs = new KeyboardNativeMethods.Input[strokes.Count];
+        for (var index = 0; index < strokes.Count; index++)
+        {
+            var stroke = strokes[index];
+            var flags = KeyboardNativeMethods.KeyEventScanCode;
+            if (stroke.Extended) flags |= KeyboardNativeMethods.KeyEventExtendedKey;
+            if (stroke.KeyUp) flags |= KeyboardNativeMethods.KeyEventKeyUp;
+            inputs[index] = new KeyboardNativeMethods.Input
+            {
+                Type = KeyboardNativeMethods.InputKeyboard,
+                Keyboard = new KeyboardNativeMethods.KeyboardInput { ScanCode = (ushort)stroke.ScanCode, Flags = flags }
+            };
+        }
+        return KeyboardNativeMethods.SendInput((uint)inputs.Length, inputs, System.Runtime.InteropServices.Marshal.SizeOf<KeyboardNativeMethods.Input>()) == inputs.Length;
+    }
+
+    /// <summary>True while the keyboard focus of the foreground window is in this control (or its input window).</summary>
+    public bool HasKeyboardFocus()
+    {
+        var foreground = KeyboardNativeMethods.GetForegroundWindow();
+        if (foreground == IntPtr.Zero) return false;
+        var info = new KeyboardNativeMethods.GuiThreadInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<KeyboardNativeMethods.GuiThreadInfo>() };
+        var thread = KeyboardNativeMethods.GetWindowThreadProcessId(foreground, out _);
+        if (!KeyboardNativeMethods.GetGUIThreadInfo(thread, ref info) || info.Focus == IntPtr.Zero) return false;
+        return info.Focus == Handle || KeyboardNativeMethods.IsChild(Handle, info.Focus);
+    }
+
+    private static class KeyboardNativeMethods
+    {
+        public const uint InputKeyboard = 1;
+        public const uint KeyEventExtendedKey = 0x0001, KeyEventKeyUp = 0x0002, KeyEventScanCode = 0x0008;
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        public struct KeyboardInput
+        {
+            public ushort VirtualKey;
+            public ushort ScanCode;
+            public uint Flags;
+            public uint Time;
+            public IntPtr ExtraInfo;
+        }
+
+        // INPUT is a union; its size is that of the largest member (MOUSEINPUT), so the keyboard part is padded.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        public struct Input
+        {
+            public uint Type;
+            public KeyboardInput Keyboard;
+            private readonly long _padding;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        public struct GuiThreadInfo
+        {
+            public int Size;
+            public uint Flags;
+            public IntPtr Active;
+            public IntPtr Focus;
+            public IntPtr Capture;
+            public IntPtr MenuOwner;
+            public IntPtr MoveSize;
+            public IntPtr Caret;
+            public int CaretLeft, CaretTop, CaretRight, CaretBottom;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        public static extern uint SendInput(uint count, Input[] inputs, int size);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        public static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        public static extern bool IsChild(IntPtr parent, IntPtr window);
     }
 
     private int _nudgeOffset;
@@ -338,14 +438,14 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
             PostMessage(Handle, WmMouseMove, IntPtr.Zero, _lastPosted);
         }
 
-        /// <summary>Posts a key down and up for the Shift key with the given scan code (0x2A left, 0x36 right).</summary>
-        public void PostKeyPress(int scanCode)
+        /// <summary>Posts a WM_KEYDOWN or WM_KEYUP as the keyboard would send it: the control forwards its scan code.</summary>
+        public void PostKey(Services.KeyStroke stroke)
         {
-            const int wmKeyDown = 0x0100, wmKeyUp = 0x0101, vkShift = 0x10;
-            var down = 1 | (scanCode & 0xFF) << 16;           // repeat count 1, scan code
-            var up = down | 1 << 30 | unchecked((int)0x80000000); // previous state down, transition up
-            PostMessage(Handle, wmKeyDown, vkShift, down);
-            PostMessage(Handle, wmKeyUp, vkShift, up);
+            const int wmKeyDown = 0x0100, wmKeyUp = 0x0101;
+            var lParam = 1 | (stroke.ScanCode & 0xFF) << 16;                        // repeat count 1, scan code
+            if (stroke.Extended) lParam |= 1 << 24;
+            if (stroke.KeyUp) lParam |= 1 << 30 | unchecked((int)0x80000000);       // previous state down, transition up
+            PostMessage(Handle, stroke.KeyUp ? wmKeyUp : wmKeyDown, stroke.VirtualKey, lParam);
         }
 
         protected override void WndProc(ref Forms.Message m)
