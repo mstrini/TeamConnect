@@ -601,6 +601,133 @@ public partial class MainWindow : Window, IInterTabClient
         return true;
     }
 
+    // KeePassXC --------------------------------------------------------------------------------------------------
+    // Logins come from KeePassXC's browser integration (see KeePassXcClient), looked up by the URL rdp://<computer>.
+
+    private sealed record KeePassXcLookup(KeePassXcEntry? Entry, bool Cancelled);
+
+    private async void KeePassXcButton_Click(object sender, RoutedEventArgs e)
+    {
+        var host = HostBox.Text.Trim();
+        if (host.Length == 0)
+        {
+            StatusText.Text = "Enter a computer name first, then get its password from KeePassXC.";
+            HostBox.Focus();
+            return;
+        }
+        var lookup = await LookUpKeePassXcLoginAsync(host, offerToContinue: false);
+        if (lookup.Entry is not { } entry) return;
+        if (entry.UserName.Length > 0) UsernameBox.Text = entry.UserName;
+        PasswordBox.Password = entry.Password;
+        StatusText.Text = $"User name and password from KeePassXC: {entry.Title}";
+        PasswordBox.Focus();
+    }
+
+    /// <summary>
+    /// Asks KeePassXC for the logins of a computer and lets the user choose when there are several. Problems are shown
+    /// to the user; with <paramref name="offerToContinue"/> the user can then connect without KeePassXC (Entry null) or
+    /// cancel (Cancelled).
+    /// </summary>
+    private async Task<KeePassXcLookup> LookUpKeePassXcLoginAsync(string host, bool offerToContinue)
+    {
+        var url = $"rdp://{host}";
+        string problem;
+        var previousStatus = StatusText.Text;
+        StatusText.Text = "Asking KeePassXC… (confirm in KeePassXC if it asks)";
+        try
+        {
+            await using var client = await KeePassXcClient.ConnectAsync(CancellationToken.None);
+            var entries = await client.GetLoginsAsync(url, CancellationToken.None);
+            StatusText.Text = previousStatus;
+            if (entries.Count == 1)
+                return new KeePassXcLookup(entries[0], false);
+            if (entries.Count > 1)
+                return PickKeePassXcEntry(host, entries) is { } chosen
+                    ? new KeePassXcLookup(chosen, false)
+                    : new KeePassXcLookup(null, true);
+            problem = $"KeePassXC has no entry for {host}. Give the entry the URL {url} (or allow TeamConnect to access it in KeePassXC).";
+        }
+        catch (KeePassXcException ex)
+        {
+            problem = ex.Message;
+        }
+        StatusText.Text = previousStatus;
+
+        if (!offerToContinue)
+        {
+            WpfMessageBox.Show(this, problem, "KeePassXC", MessageBoxButton.OK, MessageBoxImage.Information);
+            return new KeePassXcLookup(null, true);
+        }
+        return ConfirmConnectionWarning("No password from KeePassXC", $"{problem}\n\nConnect to {host} without it? Windows then signs in with saved credentials if there are any, or asks for them.",
+                "KeePassXC", "Connect without", warning: false)
+            ? new KeePassXcLookup(null, false)
+            : new KeePassXcLookup(null, true);
+    }
+
+    /// <summary>Shows the matching KeePassXC entries (title, user name, group) and returns the chosen one, or null.</summary>
+    private KeePassXcEntry? PickKeePassXcEntry(string host, IReadOnlyList<KeePassXcEntry> entries)
+    {
+        var dialog = new Window
+        {
+            Title = "KeePassXC",
+            Owner = this,
+            Width = 480,
+            SizeToContent = SizeToContent.Height,
+            MaxHeight = 600,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Background = (WpfBrush)FindResource("PanelBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
+        };
+        var layout = new Grid { Margin = new Thickness(22) };
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.Children.Add(new TextBlock { Text = $"Which login for {host}?", FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+
+        var list = new System.Windows.Controls.ListBox
+        {
+            Margin = new Thickness(0, 12, 0, 14),
+            MaxHeight = 380,
+            Background = (WpfBrush)FindResource("InputFieldBrush"),
+            BorderBrush = (WpfBrush)FindResource("InputFieldBorderBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
+        };
+        foreach (var entry in entries.OrderBy(entry => entry.Title, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var item = new StackPanel { Margin = new Thickness(4, 5, 4, 5) };
+            item.Children.Add(new TextBlock { Text = entry.Title.Length > 0 ? entry.Title : "(no title)", FontWeight = FontWeights.SemiBold });
+            var detail = string.Join(" · ", new[] { entry.UserName, entry.Group }.Where(part => part.Length > 0));
+            if (detail.Length > 0)
+                item.Children.Add(new TextBlock { Text = detail, Foreground = (WpfBrush)FindResource("MutedBrush"), FontSize = 11, Margin = new Thickness(0, 2, 0, 0) });
+            list.Items.Add(new ListBoxItem { Content = item, Tag = entry });
+        }
+        list.SelectedIndex = 0;
+        Grid.SetRow(list, 1);
+        layout.Children.Add(list);
+
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
+        var cancel = new WpfButton { Content = "Cancel", MinWidth = 86, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        var use = new WpfButton
+        {
+            Content = "Use this login",
+            MinWidth = 130,
+            IsDefault = true,
+            Background = (WpfBrush)FindResource("AccentBrush"),
+            BorderBrush = (WpfBrush)FindResource("AccentBrush"),
+            Foreground = WpfBrushes.White
+        };
+        use.Click += (_, _) => { dialog.DialogResult = list.SelectedItem is not null; dialog.Close(); };
+        list.MouseDoubleClick += (_, _) => { if (list.SelectedItem is not null) { dialog.DialogResult = true; dialog.Close(); } };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(use);
+        Grid.SetRow(buttons, 2);
+        layout.Children.Add(buttons);
+        dialog.Content = layout;
+        dialog.Loaded += (_, _) => (list.ItemContainerGenerator.ContainerFromIndex(0) as ListBoxItem)?.Focus();
+        return dialog.ShowDialog() == true && list.SelectedItem is ListBoxItem { Tag: KeePassXcEntry chosen } ? chosen : null;
+    }
+
     private static bool IsSelectedSession(SessionTab tab) =>
         tab.OwnerWindow.SessionsTabs.SelectedItem is TabItem { Tag: SessionTab selected } && ReferenceEquals(selected, tab);
 
@@ -683,6 +810,7 @@ public partial class MainWindow : Window, IInterTabClient
             tab.RedirectClipboard = selectedBookmark.RedirectClipboard;
             tab.KeyboardHookMode = selectedBookmark.KeyboardHookMode;
             tab.KeepSessionActive = selectedBookmark.KeepSessionActive && !selectedBookmark.IsSsh;
+            tab.PasswordFromKeePassXc = selectedBookmark.PasswordFromKeePassXc && !selectedBookmark.IsSsh;
             tab.SshJumpHost = selectedBookmark.SshJumpHost;
             tab.Protocol = selectedBookmark.Protocol;
             UpdateKeepAliveIcon(tab);
@@ -698,6 +826,31 @@ public partial class MainWindow : Window, IInterTabClient
         {
             StartTerminalSession(tab);
             return;
+        }
+
+        // Also on Reconnect: the password is never kept, so it is asked from KeePassXC again.
+        if (tab.PasswordFromKeePassXc && string.IsNullOrEmpty(password))
+        {
+            tab.IsConnecting = true;
+            KeePassXcLookup lookup;
+            try
+            {
+                lookup = await tab.OwnerWindow.LookUpKeePassXcLoginAsync(tab.Host, offerToContinue: true);
+            }
+            finally
+            {
+                tab.IsConnecting = false;
+            }
+            if (lookup.Cancelled)
+            {
+                tab.OwnerWindow.StatusText.Text = $"Connecting to {tab.Host} cancelled.";
+                return;
+            }
+            if (lookup.Entry is { } entry)
+            {
+                password = entry.Password;
+                if (entry.UserName.Length > 0) tab.Username = entry.UserName;
+            }
         }
 
         tab.IsConnecting = true;
@@ -1575,6 +1728,7 @@ public partial class MainWindow : Window, IInterTabClient
         current.RedirectClipboard = updated.RedirectClipboard;
         current.KeyboardHookMode = updated.KeyboardHookMode;
         current.KeepSessionActive = updated.KeepSessionActive;
+        current.PasswordFromKeePassXc = updated.PasswordFromKeePassXc;
         current.Tags = updated.Tags;
         current.SshJumpHost = updated.SshJumpHost;
         current.Protocol = updated.Protocol;
@@ -2074,6 +2228,14 @@ public partial class MainWindow : Window, IInterTabClient
             IsEnabled = !readOnly,
             Margin = new Thickness(0, 0, 0, 12)
         };
+        var passwordFromKeePassXc = new WpfCheckBox
+        {
+            Content = "Get the password from KeePassXC",
+            ToolTip = "When connecting, TeamConnect asks KeePassXC for the entries whose URL is rdp://<computer> and uses the user name and password of the one you choose. KeePassXC must be running with browser integration on.",
+            IsChecked = existing?.PasswordFromKeePassXc ?? false,
+            IsEnabled = !readOnly,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
         var keyboardMode = new WpfComboBox { IsEnabled = !readOnly };
         keyboardMode.Items.Add(new ComboBoxItem { Content = "On this computer", Tag = 0 });
         keyboardMode.Items.Add(new ComboBoxItem { Content = "On the remote computer", Tag = 1 });
@@ -2109,6 +2271,7 @@ public partial class MainWindow : Window, IInterTabClient
         AddField(rdpOnlyFields, "RD Gateway usage", gatewayUsage);
         rdpOnlyFields.Children.Add(clipboard);
         rdpOnlyFields.Children.Add(keepActive);
+        rdpOnlyFields.Children.Add(passwordFromKeePassXc);
         AddField(rdpOnlyFields, "Windows key and keyboard shortcuts", keyboardMode);
         fields.Children.Add(rdpOnlyFields);
 
@@ -2186,6 +2349,7 @@ public partial class MainWindow : Window, IInterTabClient
             RedirectClipboard = clipboard.IsChecked == true,
             KeyboardHookMode = selectedKeyboardMode,
             KeepSessionActive = keepActive.IsChecked == true,
+            PasswordFromKeePassXc = passwordFromKeePassXc.IsChecked == true,
             Tags = RdpBookmark.ParseTags(tags.Text),
             SshJumpHost = jumpHostText,
             Protocol = selectedProtocol
@@ -2531,6 +2695,7 @@ public partial class MainWindow : Window, IInterTabClient
         RedirectClipboard = source.RedirectClipboard,
         KeyboardHookMode = source.KeyboardHookMode,
         KeepSessionActive = source.KeepSessionActive,
+        PasswordFromKeePassXc = source.PasswordFromKeePassXc,
         Tags = [.. source.Tags],
         SshJumpHost = source.SshJumpHost,
         Protocol = source.Protocol

@@ -14,6 +14,7 @@ Dragablz                                    MIT          Client
 Velopack                                    MIT          Client (installer/updates)
 xterm.js, @xterm/addon-fit                  MIT          Client (SSH terminal)
 Microsoft.Web.WebView2 (SDK)                BSD-3-Clause Client (SSH terminal)
+NaCl.Net                                    MPL-2.0      Client (KeePassXC)
 JetBrains Mono (font)                       OFL-1.1      Client (SSH terminal)
 Serilog, Serilog.AspNetCore,                Apache-2.0   Coordinator, Agent
   Serilog.Extensions.Hosting/Logging,
@@ -486,3 +487,22 @@ Copyright © Serilog Contributors
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+
+================================================================================
+NaCl.Net
+https://github.com/somdoron/nacl.net
+Copyright © Doron Somech
+================================================================================
+
+NaCl.Net is used unmodified, as the NuGet package NaCl.Net 0.1.13. It is
+licensed under the Mozilla Public License, version 2.0. Its source code is
+available at https://github.com/somdoron/nacl.net and the full license text
+at https://mozilla.org/MPL/2.0/.
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+  Covered Software is provided under this License on an "as is" basis,
+  without warranty of any kind, either expressed, implied, or statutory.

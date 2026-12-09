@@ -17,6 +17,8 @@ public sealed class RdpBookmark
     public int KeyboardHookMode { get; set; } = 1;
     /// <summary>RDP only: keep the remote session active while it is not used (see SessionKeepAlive).</summary>
     public bool KeepSessionActive { get; set; }
+    /// <summary>RDP only: ask KeePassXC for the user name and password when connecting (entries with URL rdp://host).</summary>
+    public bool PasswordFromKeePassXc { get; set; }
     public List<string> Tags { get; set; } = [];
     /// <summary>"Rdp" (default) or "Ssh" for an SSH terminal.</summary>
     public string Protocol { get; set; } = RdpProtocol;

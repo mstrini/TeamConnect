@@ -12,6 +12,8 @@ public sealed class SessionTab
     public int KeyboardHookMode { get; set; } = 1;
     /// <summary>RDP only: send a small input to the session while it is not used, so the server does not end it as idle.</summary>
     public bool KeepSessionActive { get; set; }
+    /// <summary>RDP only: get the password from KeePassXC whenever the session (re)connects without a typed password.</summary>
+    public bool PasswordFromKeePassXc { get; set; }
     /// <summary>Last time the session was in use or nudged; the next nudge follows a minute later.</summary>
     internal DateTime KeepAliveLastActivity { get; set; } = DateTime.UtcNow;
     internal DateTime? KeepAliveLastNudge { get; set; }

@@ -25,11 +25,22 @@ Each connection opens as a tab:
 - If the RDP session ends, the tab shows a **Reconnect** button.
 - If a connection to the same host, port, RD Gateway and SSH jump host is already open in a tab, TeamConnect asks whether to **go to that tab** or **connect again**. The user name is not compared, so the dialog shows who the open tab is signed in as.
 
+### Passwords from KeePassXC
+
+If you keep your passwords in [KeePassXC](https://keepassxc.org), TeamConnect can take the user name and password from there instead of you typing them. It uses KeePassXC's browser integration, so switch that on once in KeePassXC: **Tools → Settings → Browser Integration → Enable browser integration**.
+
+- Give each entry the URL `rdp://<computer>`, written as you enter the computer in TeamConnect, for example `rdp://desktop-01` or `rdp://server.example.com`. Several entries with the same URL (for example an admin and a normal account) are fine.
+- Click the **key button** next to the password field: TeamConnect fills in the user name and password of the matching entry. If there are several, it lists them (title, user name, group) and you choose one.
+- In a bookmark's settings, tick **Get the password from KeePassXC** to do this every time you connect with that bookmark, and also when you reconnect a tab. If KeePassXC has no entry or does not answer, TeamConnect says why and offers to connect without it.
+- The first time, KeePassXC asks whether to allow the connection and for a name for it (for example "TeamConnect"). TeamConnect keeps that connection's key in `%LocalAppData%\TeamConnect\KeePassXC.json`, encrypted for your Windows user. KeePassXC may also ask before it hands out an entry; tick **Remember** there to stop that. To revoke the access, remove the connection in KeePassXC (**Database → Database Settings → Browser Integration**).
+- If the database is locked, KeePassXC shows its unlock dialog.
+- The password is used for that connection only: TeamConnect neither stores it nor writes it to a log.
+
 ## Bookmarks and folders
 
 Connections are saved as bookmark tiles. **+ Add** creates one; right-click a tile to connect, edit or delete it. Tiles can be dragged to another folder; **Ctrl+drag** copies. **+ Folder** adds a folder.
 
-Per bookmark you can set the port, an RD Gateway, clipboard redirection, keyboard handling (where Windows key combinations go), tags and an SSH jump host.
+Per bookmark you can set the port, an RD Gateway, clipboard redirection, keyboard handling (where Windows key combinations go), whether to get the password from KeePassXC, tags and an SSH jump host.
 
 **Import JSON / RDP** reads `.rdp` files or a TeamConnect JSON export; **Export** writes all bookmarks to JSON. Your data lives in `%LocalAppData%\TeamConnect` (`Bookmarks.json`, `Folders.json`). If one of these files ever cannot be read, TeamConnect keeps a copy named `….unreadable-<date>` next to it before anything can overwrite it, and tells you about it.
 
