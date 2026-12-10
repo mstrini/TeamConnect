@@ -18,6 +18,13 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
 
     public event EventHandler? LoginCompleted;
     public event EventHandler<string>? ResizeDiagnostics;
+    /// <summary>
+    /// Whether the session is on screen. A session in a background tab or a minimized window keeps its resolution:
+    /// changing it there (for example when monitors are rearranged on unlock) is not needed, and a renegotiation
+    /// counts as input on the remote PC. The resolution follows when the session is shown again.
+    /// </summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Func<bool>? IsShown { get; set; }
     public event EventHandler<string>? SessionEnded;
     public event Action<object?, Forms.Keys>? FullScreenShortcutPressed;
 
@@ -33,6 +40,11 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
             if (!_loginCompleted)
             {
                 ResizeDiagnostics?.Invoke(this, "Resize waiting for RDP login completion");
+                return;
+            }
+            if (IsShown?.Invoke() == false)
+            {
+                _resizeRetriesRemaining = 0;
                 return;
             }
             if (Connected != 1)
@@ -81,6 +93,7 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         var height = Math.Clamp(ClientSize.Height, 480, 8192);
         if (_loginCompleted && Connected == 1)
         {
+            if (IsShown?.Invoke() == false) return;
             _resizeRetriesRemaining = Math.Max(_resizeRetriesRemaining, 10);
             _resizeTimer.Stop();
             _resizeTimer.Start();

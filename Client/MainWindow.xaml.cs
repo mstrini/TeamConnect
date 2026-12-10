@@ -915,6 +915,7 @@ public partial class MainWindow : Window, IInterTabClient
 
             var ax = new RdpActiveXHost();
             ax.LoginCompleted += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ax.ResizeRemoteDesktop));
+            ax.IsShown = () => tab.OwnerWindow.IsSessionShown(tab);
             ax.ResizeDiagnostics += (_, message) => Dispatcher.BeginInvoke(new Action(() => tab.OwnerWindow.StatusText.Text = message));
             ax.SessionEnded += (_, message) => Dispatcher.BeginInvoke(new Action(() => tab.OwnerWindow.HandleSessionEnded(tab, ax, message)));
             ax.FullScreenShortcutPressed += (_, key) => Dispatcher.BeginInvoke(new Action(() => tab.OwnerWindow.HandleFullScreenShortcut(tab, key)));
@@ -1204,7 +1205,21 @@ public partial class MainWindow : Window, IInterTabClient
             UpdateSessionContentMargin();
             if (SessionsTabs.SelectedItem is TabItem { Tag: SessionTab tab })
                 Dispatcher.BeginInvoke(DispatcherPriority.Input, () => FocusSessionContent(tab));
+            ResizeShownSession();
         }
+    }
+
+    /// <summary>A session is on screen while its tab is selected (or it is in full screen) and the window is not minimized.</summary>
+    private bool IsSessionShown(SessionTab tab) =>
+        WindowState != WindowState.Minimized
+        && (ReferenceEquals(_fullScreenSession, tab)
+            || SessionsTabs.SelectedItem is TabItem { Tag: SessionTab selected } && ReferenceEquals(selected, tab));
+
+    /// <summary>Background sessions skip resolution changes; the session shown now catches up with its current size.</summary>
+    private void ResizeShownSession()
+    {
+        if (SessionsTabs.SelectedItem is TabItem { Tag: SessionTab { Content: WindowsFormsHost { Child: RdpActiveXHost ax } hostView } })
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ResizeRdpHost(ax, hostView));
     }
 
     /// <summary>Puts the keyboard focus into the tab's terminal or remote desktop, so typing goes there right away.</summary>
@@ -1580,6 +1595,8 @@ public partial class MainWindow : Window, IInterTabClient
         if (WindowState != WindowState.Minimized)
             _lastNonMinimizedState = WindowState;
         MaximizeButton.Content = WindowState == WindowState.Maximized ? "❐" : "□";
+        if (WindowState != WindowState.Minimized)
+            ResizeShownSession();
         if (_fullScreenSession is not null && _fullScreenOverlay is not null)
         {
             if (WindowState == WindowState.Minimized)
