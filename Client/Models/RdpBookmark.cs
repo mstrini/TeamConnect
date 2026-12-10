@@ -59,6 +59,23 @@ public sealed class RdpBookmark
     public DateTimeOffset? CoordinatorLastConnectedAt { get; set; }
     [JsonIgnore]
     public long? CoordinatorIdleSeconds { get; set; }
+    /// <summary>All signed-in sessions; empty from older Coordinators and Agents.</summary>
+    [JsonIgnore]
+    public List<Services.CoordinatorSession> CoordinatorSessions { get; set; } = [];
+    /// <summary>How many remote sessions Windows allows at once; null if unlimited or unknown.</summary>
+    [JsonIgnore]
+    public int? CoordinatorMaxSessions { get; set; }
+    /// <summary>In use, but Windows allows another remote session (Windows Server).</summary>
+    [JsonIgnore]
+    public bool CoordinatorHasFreeSession { get; set; }
+    /// <summary>The status shown: a Server in use that still allows another remote session counts as available.</summary>
+    [JsonIgnore]
+    public string CoordinatorDisplayStatus => CoordinatorStatus == "InUse" && CoordinatorHasFreeSession ? "Free" : CoordinatorStatus;
+    /// <summary>"1/2" on machines that allow more than one remote session, otherwise empty.</summary>
+    [JsonIgnore]
+    public string CoordinatorSessionUsage => CoordinatorMaxSessions is >= 2 and var limit && CoordinatorSessions.Count > 0
+        ? $"{CoordinatorSessions.Count(session => session.Kind == "Rdp")}/{limit}"
+        : "";
     [JsonIgnore]
     public string CoordinatorReservationMessage { get; set; } = "";
     [JsonIgnore]
@@ -91,7 +108,11 @@ public sealed class RdpBookmark
 
     public string Label => string.IsNullOrWhiteSpace(Name) ? Host : Name;
     [JsonIgnore]
-    public string CoordinatorStatusLabel => CoordinatorStatus switch
+    public string CoordinatorStatusLabel => CoordinatorSessionUsage.Length > 0
+        ? $"{StatusLabel(CoordinatorDisplayStatus)} · {CoordinatorSessionUsage} sessions"
+        : StatusLabel(CoordinatorDisplayStatus);
+
+    private static string StatusLabel(string status) => status switch
     {
         "Free" => "Available",
         "InUse" => "In use",
@@ -109,7 +130,23 @@ public sealed class RdpBookmark
         : "";
     /// <summary>"Logged on: … / Last connected: …" for the session lines' tooltip, or null when nothing is known.</summary>
     [JsonIgnore]
-    public string? CoordinatorSessionToolTip => FormatSessionTimes(CoordinatorConnectedSince, CoordinatorLastConnectedAt);
+    public string? CoordinatorSessionToolTip => CoordinatorSessions.Count > 1
+        ? FormatSessions(CoordinatorSessions)
+        : FormatSessionTimes(CoordinatorConnectedSince, CoordinatorLastConnectedAt);
+
+    /// <summary>One block per session: user, where from, state, then its idle and logon times.</summary>
+    public static string FormatSessions(IEnumerable<Services.CoordinatorSession> sessions) => string.Join("\n\n", sessions.Select(session =>
+    {
+        var where = session.Kind == "Console" ? "at the console" : session.ClientName.Length > 0 ? $"from {session.ClientName}" : "";
+        var state = session.State == "Disconnected" ? "disconnected" : "";
+        var details = string.Join(", ", new[] { where, state }.Where(part => part.Length > 0));
+        var lines = new List<string> { details.Length > 0 ? $"{session.User} · {details}" : session.User };
+        if (session.IdleSeconds is { } idle)
+            lines.Add($"Idle: {FormatDuration(TimeSpan.FromSeconds(Math.Max(0, idle)))}");
+        if (FormatSessionTimes(session.LoggedOnAt, session.LastConnectedAt) is { } times)
+            lines.Add(times);
+        return string.Join("\n", lines);
+    }));
 
     public static string? FormatSessionTimes(DateTimeOffset? loggedOnAt, DateTimeOffset? lastConnectedAt)
     {

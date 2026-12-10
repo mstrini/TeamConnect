@@ -2,6 +2,9 @@ using System.Runtime.InteropServices;
 
 public sealed class RdpSessionCollector
 {
+    /// <summary>Keeps the heartbeat well below its 16 KB frame limit.</summary>
+    public const int MaximumListedSessions = 20;
+
     public RdpSessionStatus GetStatus()
     {
         if (!NativeMethods.WTSEnumerateSessions(IntPtr.Zero, 0, 1, out var sessionsPointer, out var sessionCount))
@@ -24,16 +27,36 @@ public sealed class RdpSessionCollector
             }
 
             var loggedOn = sessions
-                .Select(session => ReadSession(session.SessionId, session.State, session.IsConsole))
-                .Where(session => session is not null)
-                .Cast<RdpSessionStatus>()
+                .Select(session => (Status: ReadSession(session.SessionId, session.State, session.IsConsole), session.State, session.IsConsole))
+                .Where(session => session.Status is not null)
+                .ToList();
+            // The machine's status follows its most relevant session; all sessions are listed as well, because a
+            // Windows Server allows more than one.
+            var primary = loggedOn
+                .Select(session => session.Status!)
                 .OrderByDescending(session => session.Status == "InUse")
                 .ThenByDescending(session => session.Status == "Unknown")
                 .ThenByDescending(session => session.ClientName == "Console")
                 .ThenByDescending(session => session.ConnectedSince)
                 .FirstOrDefault();
 
-            return loggedOn ?? new RdpSessionStatus();
+            var result = primary ?? new RdpSessionStatus();
+            result.MaxSessions = SessionLimit.MaximumRemoteSessions();
+            result.Sessions = loggedOn
+                .OrderByDescending(session => session.Status!.ConnectedSince)
+                .Take(MaximumListedSessions)
+                .Select(session => new RdpSessionEntry
+                {
+                    User = session.Status!.ConnectedUser,
+                    ClientName = session.IsConsole ? "" : session.Status.ClientName,
+                    Kind = session.IsConsole ? "Console" : "Rdp",
+                    State = session.State == WtsConnectState.Disconnected ? "Disconnected" : "Active",
+                    LoggedOnAt = session.Status.ConnectedSince,
+                    LastConnectedAt = session.Status.LastConnectedAt,
+                    IdleSeconds = session.Status.IdleSeconds
+                })
+                .ToList();
+            return result;
         }
         finally
         {
@@ -215,4 +238,93 @@ public sealed class RdpSessionStatus
     /// <summary>When a client last connected or reconnected to the session (WTS ConnectTime).</summary>
     public DateTimeOffset? LastConnectedAt { get; init; }
     public long? IdleSeconds { get; init; }
+    /// <summary>All signed-in sessions: remote ones (active or disconnected) and an unlocked console session.</summary>
+    public List<RdpSessionEntry> Sessions { get; set; } = [];
+    /// <summary>How many remote sessions Windows allows at the same time; null when there is no fixed limit.</summary>
+    public int? MaxSessions { get; set; }
+}
+
+public sealed class RdpSessionEntry
+{
+    public string User { get; init; } = "";
+    public string ClientName { get; init; } = "";
+    /// <summary>"Rdp" or "Console".</summary>
+    public string Kind { get; init; } = "Rdp";
+    /// <summary>"Active" or "Disconnected".</summary>
+    public string State { get; init; } = "Active";
+    public DateTimeOffset? LoggedOnAt { get; init; }
+    public DateTimeOffset? LastConnectedAt { get; init; }
+    public long? IdleSeconds { get; init; }
+}
+
+/// <summary>
+/// How many remote desktop sessions this Windows allows at once: one on Windows 10/11, two on a Windows Server without
+/// the Remote Desktop Session Host role ("Remote Desktop for Administration"), and on a Session Host as many as the
+/// "Limit number of connections" setting allows (no fixed limit without it). That setting can lower the other limits too.
+/// </summary>
+public static class SessionLimit
+{
+    private const string TerminalServerKey = @"SYSTEM\CurrentControlSet\Control\Terminal Server";
+    private const string RdpListenerKey = @"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp";
+    private const string PolicyKey = @"SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services";
+
+    public static int? MaximumRemoteSessions()
+    {
+        int? limit = IsServer()
+            ? IsSessionHost() ? null : 2
+            : 1;
+        if (ConfiguredConnectionLimit() is { } configured)
+            limit = limit is { } fixedLimit ? Math.Min(fixedLimit, configured) : configured;
+        return limit;
+    }
+
+    private static bool IsServer()
+    {
+        var version = new OsVersionInfoEx { Size = Marshal.SizeOf<OsVersionInfoEx>() };
+        return RtlGetVersion(ref version) == 0 && version.ProductType != ProductTypeWorkstation;
+    }
+
+    /// <summary>TSAppCompat is 1 when the Remote Desktop Session Host role is installed (Win32_TerminalServiceSetting.TerminalServerMode).</summary>
+    private static bool IsSessionHost() => ReadDword(TerminalServerKey, "TSAppCompat") == 1;
+
+    /// <summary>"Limit number of connections" (group policy, otherwise the RDP listener); 0xFFFFFFFF means unlimited.</summary>
+    private static int? ConfiguredConnectionLimit()
+    {
+        var value = ReadDword(PolicyKey, "MaxInstanceCount") ?? ReadDword(RdpListenerKey, "MaxInstanceCount");
+        return value is { } count and > 0 and < 100_000 ? count : null;
+    }
+
+    private static int? ReadDword(string keyPath, string valueName)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(keyPath);
+            return key?.GetValue(valueName) is int value ? value : null;
+        }
+        catch (Exception exception) when (exception is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return null;
+        }
+    }
+
+    private const byte ProductTypeWorkstation = 1;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct OsVersionInfoEx
+    {
+        public int Size;
+        public int MajorVersion;
+        public int MinorVersion;
+        public int BuildNumber;
+        public int PlatformId;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string CsdVersion;
+        public ushort ServicePackMajor;
+        public ushort ServicePackMinor;
+        public ushort SuiteMask;
+        public byte ProductType;
+        public byte Reserved;
+    }
+
+    [DllImport("ntdll.dll")]
+    private static extern int RtlGetVersion(ref OsVersionInfoEx versionInfo);
 }

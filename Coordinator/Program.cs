@@ -84,6 +84,9 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
                     ConnectedSince = state.ConnectedSince,
                     LastConnectedAt = state.LastConnectedAt,
                     IdleSeconds = state.IdleSeconds,
+                    Sessions = state.Sessions ?? [],
+                    MaxSessions = state.MaxSessions,
+                    HasFreeSession = state.HasFreeSession,
                     ReservationMessage = reservation?.Message ?? "",
                     ReservationUpdatedBy = reservation?.UpdatedBy ?? "",
                     ReservationUpdatedAt = reservation?.UpdatedAt
@@ -135,7 +138,9 @@ app.MapPost("/api/v1/folders/{folderId}/machines/{machineId:guid}/connect-check"
         var now = DateTimeOffset.UtcNow;
         heartbeat ??= heartbeatStore.GetLive(machine.Id, now);
         var state = ResolveMachineState(machine, heartbeat);
-        var isOwnSession = state.ConnectedUser.Length > 0 && string.Equals(state.ConnectedUser, userName, StringComparison.OrdinalIgnoreCase);
+        // On a Windows Server the caller may have one of several sessions; connecting takes them back to it.
+        var isOwnSession = state.ConnectedUser.Length > 0 && string.Equals(state.ConnectedUser, userName, StringComparison.OrdinalIgnoreCase)
+            || (state.Sessions ?? []).Any(session => string.Equals(session.User, userName, StringComparison.OrdinalIgnoreCase));
         var otherIntent = intentStore.Claim(machineId, userName, clientName, now);
         if (otherIntent is not null && string.Equals(otherIntent.User, state.ConnectedUser, StringComparison.OrdinalIgnoreCase))
             otherIntent = null; // Their session is already reported as InUse; no need to warn twice.
@@ -153,6 +158,9 @@ app.MapPost("/api/v1/folders/{folderId}/machines/{machineId:guid}/connect-check"
             ConnectedSince = state.ConnectedSince,
             LastConnectedAt = state.LastConnectedAt,
             IdleSeconds = state.IdleSeconds,
+            Sessions = state.Sessions ?? [],
+            MaxSessions = state.MaxSessions,
+            HasFreeSession = state.HasFreeSession,
             IsOwnSession = isOwnSession,
             ReservationMessage = reservation?.Message ?? "",
             ReservationUpdatedBy = reservation?.UpdatedBy ?? "",
@@ -194,7 +202,9 @@ static CoordinatorMachineState ResolveMachineState(CoordinatorMachineConfigurati
         heartbeat?.ClientName ?? (agentConfigured ? "" : machine.ClientName),
         heartbeat?.ConnectedSince ?? (agentConfigured ? null : machine.ConnectedSince),
         heartbeat?.LastConnectedAt ?? (agentConfigured ? null : machine.LastConnectedAt),
-        heartbeat?.IdleSeconds ?? (agentConfigured ? null : machine.IdleSeconds));
+        heartbeat?.IdleSeconds ?? (agentConfigured ? null : machine.IdleSeconds),
+        heartbeat?.Sessions,
+        heartbeat?.Sessions is null ? null : heartbeat.MaxSessions);
 }
 
 static bool IsAllowed(ClaimsPrincipal user, IEnumerable<string> allowedGroupSids)
@@ -314,6 +324,12 @@ public sealed class CoordinatorMachineResponse
     public DateTimeOffset? ConnectedSince { get; set; }
     public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
+    /// <summary>All signed-in sessions; empty for older Agents.</summary>
+    public List<CoordinatorSessionEntry> Sessions { get; set; } = [];
+    /// <summary>How many remote sessions Windows allows at once; null if unlimited or unknown.</summary>
+    public int? MaxSessions { get; set; }
+    /// <summary>In use, but another remote session is possible (Windows Server).</summary>
+    public bool HasFreeSession { get; set; }
     public string ReservationMessage { get; set; } = "";
     /// <summary>Windows account (DOMAIN\user) that last changed the reservation message; empty for older entries.</summary>
     public string ReservationUpdatedBy { get; set; } = "";
@@ -357,7 +373,18 @@ public static class BrowserRequestGuard
     }
 }
 
-public sealed record CoordinatorMachineState(string Status, string ConnectedUser, string ClientName, DateTimeOffset? ConnectedSince, DateTimeOffset? LastConnectedAt, long? IdleSeconds);
+public sealed record CoordinatorMachineState(string Status, string ConnectedUser, string ClientName, DateTimeOffset? ConnectedSince, DateTimeOffset? LastConnectedAt, long? IdleSeconds,
+    List<CoordinatorSessionEntry>? Sessions, int? MaxSessions)
+{
+    /// <summary>
+    /// True when the machine is in use but Windows allows another remote session (a Windows Server allows two besides
+    /// the console), so connecting does not take over anyone's session. Remote sessions count, active or disconnected;
+    /// with a limit of one (Windows 10/11) the console session counts too. Unknown for Agents that send no session list.
+    /// </summary>
+    public bool HasFreeSession => Status == "InUse" && Sessions is { } sessions
+        && (MaxSessions is not { } limit
+            || limit >= 2 && sessions.Count(session => session.Kind == "Rdp") < limit);
+}
 
 public sealed class CoordinatorConnectCheckRequest
 {
@@ -374,6 +401,12 @@ public sealed class CoordinatorConnectCheckResponse
     public DateTimeOffset? ConnectedSince { get; set; }
     public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
+    /// <summary>All signed-in sessions; empty for older Agents.</summary>
+    public List<CoordinatorSessionEntry> Sessions { get; set; } = [];
+    /// <summary>How many remote sessions Windows allows at once; null if unlimited or unknown.</summary>
+    public int? MaxSessions { get; set; }
+    /// <summary>In use, but another remote session is possible (Windows Server).</summary>
+    public bool HasFreeSession { get; set; }
     /// <summary>True when the connected session belongs to the calling user (reconnecting to it is harmless).</summary>
     public bool IsOwnSession { get; set; }
     public string ReservationMessage { get; set; } = "";

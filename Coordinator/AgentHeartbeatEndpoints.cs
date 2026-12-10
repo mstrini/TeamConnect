@@ -11,6 +11,10 @@ public sealed class CoordinatorAgentHeartbeat
     /// <summary>When a client last connected or reconnected to the session; null from older Agents.</summary>
     public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
+    /// <summary>All signed-in sessions (the fields above describe the most relevant one); null from older Agents.</summary>
+    public List<CoordinatorSessionEntry>? Sessions { get; set; }
+    /// <summary>How many remote sessions Windows allows at once (1 on Windows 10/11, 2 on a Server); null if unlimited or unknown.</summary>
+    public int? MaxSessions { get; set; }
     /// <summary>Set by the Agent when the heartbeat answers a status request from the Coordinator.</summary>
     public long? RequestId { get; set; }
 }
@@ -36,4 +40,18 @@ public sealed class CoordinatorAgentHeartbeatStore
 
         return null;
     }
+}
+
+/// <summary>One signed-in session on a machine, as reported by its Agent.</summary>
+public sealed class CoordinatorSessionEntry
+{
+    public string User { get; set; } = "";
+    public string ClientName { get; set; } = "";
+    /// <summary>"Rdp" or "Console".</summary>
+    public string Kind { get; set; } = "Rdp";
+    /// <summary>"Active" or "Disconnected".</summary>
+    public string State { get; set; } = "Active";
+    public DateTimeOffset? LoggedOnAt { get; set; }
+    public DateTimeOffset? LastConnectedAt { get; set; }
+    public long? IdleSeconds { get; set; }
 }

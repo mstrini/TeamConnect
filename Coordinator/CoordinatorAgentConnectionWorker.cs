@@ -257,7 +257,10 @@ public sealed class CoordinatorAgentConnectionWorker(
             || heartbeat.ClientName is null || heartbeat.ClientName.Length > 256
             || heartbeat.IdleSeconds is < 0 or > 31_536_000
             || heartbeat.LastConnectedAt is { } lastConnectedAt
-                && (lastConnectedAt > DateTimeOffset.UtcNow.AddMinutes(5) || lastConnectedAt < DateTimeOffset.UtcNow.AddYears(-1)))
+                && (lastConnectedAt > DateTimeOffset.UtcNow.AddMinutes(5) || lastConnectedAt < DateTimeOffset.UtcNow.AddYears(-1))
+            || heartbeat.MaxSessions is < 1 or > 100_000
+            || heartbeat.Sessions is { Count: > MaximumReportedSessions }
+            || heartbeat.Sessions?.Any(session => !IsValidSession(session)) == true)
             return false;
 
         if (heartbeat.Status == "Free")
@@ -274,6 +277,21 @@ public sealed class CoordinatorAgentConnectionWorker(
             && connectedSince <= DateTimeOffset.UtcNow.AddMinutes(5)
             && connectedSince >= DateTimeOffset.UtcNow.AddYears(-1);
     }
+
+    private const int MaximumReportedSessions = 20;
+
+    private static bool IsValidSession(CoordinatorSessionEntry? session) =>
+        session is not null
+        && !string.IsNullOrWhiteSpace(session.User) && session.User.Length <= 256
+        && session.ClientName is not null && session.ClientName.Length <= 256
+        && session.Kind is "Rdp" or "Console"
+        && session.State is "Active" or "Disconnected"
+        && session.IdleSeconds is null or (>= 0 and <= 31_536_000)
+        && IsPlausibleTime(session.LoggedOnAt)
+        && IsPlausibleTime(session.LastConnectedAt);
+
+    private static bool IsPlausibleTime(DateTimeOffset? value) =>
+        value is not { } time || (time <= DateTimeOffset.UtcNow.AddMinutes(5) && time >= DateTimeOffset.UtcNow.AddYears(-1));
 
     private static void ValidateMachines(IEnumerable<CoordinatorMachineConfiguration> machines)
     {

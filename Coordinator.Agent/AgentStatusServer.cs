@@ -115,6 +115,8 @@ public sealed class AgentStatusServer(
                     ConnectedSince = status.ConnectedSince,
                     LastConnectedAt = status.LastConnectedAt,
                     IdleSeconds = status.IdleSeconds,
+                    Sessions = status.Sessions,
+                    MaxSessions = status.MaxSessions,
                     RequestId = requestId
                 }, cancellationToken);
 
@@ -346,6 +348,10 @@ public sealed class CoordinatorAgentHeartbeat
     public DateTimeOffset? ConnectedSince { get; set; }
     public DateTimeOffset? LastConnectedAt { get; set; }
     public long? IdleSeconds { get; set; }
+    /// <summary>All signed-in sessions; the fields above describe the most relevant one.</summary>
+    public List<RdpSessionEntry> Sessions { get; set; } = [];
+    /// <summary>How many remote sessions Windows allows at once (1 on Windows 10/11, 2 on a Server); null if unlimited.</summary>
+    public int? MaxSessions { get; set; }
     public long? RequestId { get; set; }
 }
 

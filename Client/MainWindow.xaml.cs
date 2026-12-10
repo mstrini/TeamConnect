@@ -1951,15 +1951,38 @@ public partial class MainWindow : Window, IInterTabClient
                 ConnectedSince = bookmark.CoordinatorConnectedSince,
                 LastConnectedAt = bookmark.CoordinatorLastConnectedAt,
                 IdleSeconds = bookmark.CoordinatorIdleSeconds,
-                IsOwnSession = string.Equals(bookmark.CoordinatorConnectedUser, $"{Environment.UserDomainName}\\{Environment.UserName}", StringComparison.OrdinalIgnoreCase),
+                Sessions = bookmark.CoordinatorSessions,
+                MaxSessions = bookmark.CoordinatorMaxSessions,
+                HasFreeSession = bookmark.CoordinatorHasFreeSession,
+                IsOwnSession = string.Equals(bookmark.CoordinatorConnectedUser, $"{Environment.UserDomainName}\\{Environment.UserName}", StringComparison.OrdinalIgnoreCase)
+                    || bookmark.CoordinatorSessions.Any(session => string.Equals(session.User, $"{Environment.UserDomainName}\\{Environment.UserName}", StringComparison.OrdinalIgnoreCase)),
                 ReservationMessage = bookmark.CoordinatorReservationMessage,
                 ReservationUpdatedBy = bookmark.CoordinatorReservationUpdatedBy,
                 ReservationUpdatedAt = bookmark.CoordinatorReservationUpdatedAt
             };
         }
 
+        check.Sessions = ValidSessions(check.Sessions);
         var warnings = new List<string>();
-        if (check.Status == "InUse" && !check.IsOwnSession)
+        // A Windows Server allows a further remote session: connecting takes over no one, so there is nothing to warn about.
+        var takesOverSession = check.Status == "InUse" && !check.IsOwnSession && !check.HasFreeSession;
+        var usage = check.MaxSessions is >= 2 and var limit && check.Sessions.Count > 0
+            ? $"{check.Sessions.Count(session => session.Kind == "Rdp")} of {limit} remote sessions in use"
+            : "";
+        if (takesOverSession && check.Sessions.Count > 1)
+        {
+            warnings.Add($"• {(usage.Length > 0 ? usage : "In use")}:");
+            foreach (var session in check.Sessions)
+            {
+                var where = session.Kind == "Console" ? " at the console" : session.ClientName.Length > 0 ? $" from {session.ClientName}" : "";
+                var details = new List<string>();
+                if (session.State == "Disconnected") details.Add("disconnected");
+                if (session.IdleSeconds is { } sessionIdle && sessionIdle >= 60)
+                    details.Add($"idle {FormatShortDuration(TimeSpan.FromSeconds(sessionIdle))}");
+                warnings.Add($"   – {session.User}{where}{(details.Count > 0 ? $" ({string.Join(", ", details)})" : "")}");
+            }
+        }
+        else if (takesOverSession)
         {
             var who = check.ConnectedUser.Length > 0 ? check.ConnectedUser : "another user";
             var from = check.ClientName.Length > 0 ? $" from {check.ClientName}" : "";
@@ -1999,11 +2022,14 @@ public partial class MainWindow : Window, IInterTabClient
                 : "";
         if (warnings.Count == 0)
         {
-            StatusText.Text = verificationNote.Length > 0 ? verificationNote : $"{bookmark.Label} is free · connecting…";
+            StatusText.Text = verificationNote.Length > 0 ? verificationNote
+                : check.HasFreeSession && check.Status == "InUse" && !check.IsOwnSession
+                    ? $"{bookmark.Label}: {(usage.Length > 0 ? usage : "in use")}, a further session is possible · connecting…"
+                    : $"{bookmark.Label} is free · connecting…";
             return true;
         }
 
-        var someoneElseConnected = (check.Status == "InUse" && !check.IsOwnSession) || check.PendingConnectUser.Length > 0;
+        var someoneElseConnected = takesOverSession || check.PendingConnectUser.Length > 0;
         var message = string.Join("\n", warnings)
             + (verificationNote.Length > 0 ? $"\n\n{verificationNote}" : "")
             + (someoneElseConnected ? "\n\nConnecting may disconnect the other user." : "")
@@ -2025,6 +2051,16 @@ public partial class MainWindow : Window, IInterTabClient
         }
         return false;
     }
+
+    /// <summary>Keeps the plausible sessions from a catalog entry (at most 20, known kinds and states, a user name).</summary>
+    private static List<CoordinatorSession> ValidSessions(List<CoordinatorSession>? sessions) =>
+        (sessions ?? [])
+            .Where(session => session is not null && !string.IsNullOrWhiteSpace(session.User)
+                && session.Kind is "Rdp" or "Console" && session.State is "Active" or "Disconnected"
+                && session.IdleSeconds is null or (>= 0 and <= 315360000))
+            .Select(session => { session.ClientName ??= ""; return session; })
+            .Take(20)
+            .ToList();
 
     private static string FormatShortDuration(TimeSpan duration) => duration.TotalDays >= 1
         ? $"{(int)duration.TotalDays}d {duration.Hours}h"
@@ -2503,6 +2539,9 @@ public partial class MainWindow : Window, IInterTabClient
                         CoordinatorConnectedSince = machine.ConnectedSince,
                         CoordinatorLastConnectedAt = machine.LastConnectedAt,
                         CoordinatorIdleSeconds = machine.IdleSeconds,
+                        CoordinatorSessions = ValidSessions(machine.Sessions),
+                        CoordinatorMaxSessions = machine.MaxSessions is >= 1 and <= 100_000 ? machine.MaxSessions : null,
+                        CoordinatorHasFreeSession = machine.HasFreeSession,
                         CoordinatorReservationMessage = machine.ReservationMessage,
                         CoordinatorReservationUpdatedBy = machine.ReservationUpdatedBy ?? "",
                         CoordinatorReservationUpdatedAt = machine.ReservationUpdatedAt

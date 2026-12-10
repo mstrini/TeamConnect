@@ -34,6 +34,19 @@
     return statusOrder.includes(status) ? status : "Unknown";
   }
 
+  // A Windows Server in use that still allows another remote session counts as available.
+  function displayStatus(machine) {
+    const status = normalizeStatus(machine.status);
+    return status === "InUse" && machine.hasFreeSession ? "Free" : status;
+  }
+
+  // "1/2" for machines that allow more than one remote session (console sessions do not count there).
+  function sessionUsage(machine) {
+    const sessions = machine.sessions || [];
+    if (!(machine.maxSessions >= 2) || sessions.length === 0) return "";
+    return `${sessions.filter((session) => session.kind === "Rdp").length}/${machine.maxSessions}`;
+  }
+
   function formatDuration(seconds) {
     seconds = Math.max(0, Math.floor(seconds));
     const days = Math.floor(seconds / 86400), hours = Math.floor(seconds % 86400 / 3600), minutes = Math.floor(seconds % 3600 / 60);
@@ -54,15 +67,16 @@
       const tagFilter = filter.slice(1).trim();
       return tagFilter.length === 0 || tags.some((tag) => tag.toLowerCase().includes(tagFilter));
     }
-    const status = statusLabels[normalizeStatus(machine.status)];
-    return [machine.name, machine.host, machine.connectedUser, machine.clientName, machine.reservationMessage, folderName, status, ...tags]
+    const status = statusLabels[displayStatus(machine)];
+    const users = (machine.sessions || []).flatMap((session) => [session.user, session.clientName]);
+    return [machine.name, machine.host, machine.connectedUser, machine.clientName, ...users, machine.reservationMessage, folderName, status, ...tags]
       .some((value) => (value || "").toLowerCase().includes(filter));
   }
 
   function renderSummary(machines) {
     summaryElement.replaceChildren();
     const counts = Object.fromEntries(statusOrder.map((status) => [status, 0]));
-    machines.forEach((machine) => counts[normalizeStatus(machine.status)]++);
+    machines.forEach((machine) => counts[displayStatus(machine)]++);
     const total = element("div", "stat");
     total.append(element("div", "value", machines.length), element("div", "label", "Shared desktops"));
     summaryElement.append(total);
@@ -166,17 +180,45 @@
     return form;
   }
 
+  // One line per session (user, client, state) and one with its times, for machines with several sessions.
+  function renderSession(session, ageSeconds) {
+    const who = element("div", "detail");
+    who.append(document.createTextNode(session.user));
+    const where = session.kind === "Console" ? "at the console" : session.clientName ? `from ${session.clientName}` : "";
+    const state = session.state === "Disconnected" ? "disconnected" : "";
+    const extra = [where, state].filter(Boolean).join(", ");
+    if (extra) who.append(element("span", "muted", ` · ${extra}`));
+    const since = session.loggedOnAt ? Date.parse(session.loggedOnAt) : NaN;
+    const lastConnected = session.lastConnectedAt ? Date.parse(session.lastConnectedAt) : NaN;
+    const times = [];
+    if (!Number.isNaN(since)) times.push(`session ${formatDuration((Date.now() - since) / 1000)}`);
+    if (typeof session.idleSeconds === "number") times.push(`idle ${formatDuration(session.idleSeconds + ageSeconds)}`);
+    const tooltip = [];
+    if (!Number.isNaN(since)) tooltip.push(`Logged on: ${formatPointInTime(since)}`);
+    if (!Number.isNaN(lastConnected)) tooltip.push(`Last connected: ${formatPointInTime(lastConnected)}`);
+    if (tooltip.length) who.title = tooltip.join("\n");
+    if (!times.length) return [who];
+    const timesElement = element("div", "detail muted", times.join(" · "));
+    if (tooltip.length) timesElement.title = who.title;
+    return [who, timesElement];
+  }
+
   function renderTile(machine, folder, ageSeconds) {
-    const status = normalizeStatus(machine.status);
+    const status = displayStatus(machine);
     const tile = element("article", `tile status-${status}`);
     const head = element("div", "tile-head");
     const pill = element("span", "pill");
-    pill.append(element("span", "dot"), document.createTextNode(statusLabels[status]));
+    const usage = sessionUsage(machine);
+    pill.append(element("span", "dot"), document.createTextNode(usage ? `${statusLabels[status]} · ${usage}` : statusLabels[status]));
+    if (usage) pill.title = `${usage.replace("/", " of ")} remote sessions in use`;
     head.append(element("div", "name", machine.name || machine.host), pill);
     tile.append(head);
     if (machine.host && machine.host !== machine.name) tile.append(element("div", "host", machine.port && machine.port !== 3389 ? `${machine.host}:${machine.port}` : machine.host));
 
-    if (machine.connectedUser) {
+    const sessions = machine.sessions || [];
+    if (sessions.length > 1) {
+      sessions.forEach((session) => tile.append(...renderSession(session, ageSeconds)));
+    } else if (machine.connectedUser) {
       const who = element("div", "detail");
       who.append(document.createTextNode(machine.connectedUser));
       if (machine.clientName) who.append(element("span", "muted", ` · from ${machine.clientName}`));

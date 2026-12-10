@@ -58,6 +58,8 @@ The search box above the folders filters all tiles:
 
 If your team runs a Coordinator, click **Coordinator** and enter its address. Shared desktops then appear under **Shared by coordinator**, in the folders your Windows account is allowed to see. Each tile shows the current status: **Available**, **In use** (by whom, from which computer, for how long, idle time; the tooltip shows the logon time and when someone last connected to the session), **Reserved** with a note, or **Offline**.
 
+A Windows Server allows two remote sessions at the same time (besides the console). While one of them is free, its tile stays **Available** and shows how many are in use, for example **Available · 1/2 sessions**; connecting then gives you a session of your own without disconnecting anyone, so TeamConnect does not warn. Only when all are in use does it warn, listing every session (user, computer, disconnected, idle time). The tile's tooltip lists all sessions. A reservation note applies to the whole server.
+
 Right before you connect, TeamConnect asks the Coordinator for the live status of that desktop. You get a warning, and connect only after confirming, if:
 
 - someone else is connected (connecting would usually disconnect them),

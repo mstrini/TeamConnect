@@ -13,7 +13,7 @@ TeamConnect clients ──HTTPS + Windows auth──► Coordinator (IIS) ──
 ```
 
 - The **Coordinator** is an ASP.NET Core API on IIS. It lists shared desktops per folder, each visible to one or more AD groups (`coordinator.json`) and keeps their status in memory.
-- The **Agent** is a Windows service on each shared desktop. It reports logged-on session state, user, client name, logon time, last (re)connect time and idle time. It opens no connection itself, exposes no HTTP, shell or command endpoint, and only answers status requests from the Coordinator.
+- The **Agent** is a Windows service on each shared desktop. It reports logged-on session state, user, client name, logon time, last (re)connect time and idle time. On a Windows Server, which allows two remote sessions, it lists every session and the session limit, so a server with a free session shows as available. It opens no connection itself, exposes no HTTP, shell or command endpoint, and only answers status requests from the Coordinator.
 - The client connects to the desktops **directly** via RDP; the Coordinator shares status, not a tunnel. Status shows who is connected; it does not lock a desktop.
 
 ## Packages
