@@ -13,6 +13,29 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
     private int _lastRequestedHeight;
     private int _resizeRetriesRemaining;
     private bool _loginCompleted;
+    private bool _backgroundInput;
+
+    /// <summary>
+    /// Background input lets the keep-alive nudge reach the session while TeamConnect or its tab is in the background.
+    /// It is on only for sessions kept active: with it, the control also passes mouse input on while hidden, for
+    /// example when this computer is locked and unlocked, which resets the remote session's idle time.
+    /// Returns false if the control refuses the change while connected.
+    /// </summary>
+    public bool SetBackgroundInput(bool enabled)
+    {
+        _backgroundInput = enabled;
+        if (!IsHandleCreated) return true;
+        try
+        {
+            AdvancedSettings9.allowBackgroundInput = enabled ? 1 : 0;
+            return true;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or AxHost.InvalidActiveXStateException)
+        {
+            ResizeDiagnostics?.Invoke(this, $"Background input change refused · 0x{ex.HResult:X8}");
+            return false;
+        }
+    }
     private int _keyboardHookPreference = 2;
     private bool _isFullScreen;
 
@@ -222,8 +245,7 @@ internal sealed class RdpActiveXHost : AxMsRdpClient9NotSafeForScripting
         AdvancedSettings9.RedirectClipboard = redirectClipboard;
         // Keyboard input goes to the session right after connecting, without clicking into it first.
         AdvancedSettings9.GrabFocusOnConnect = true;
-        // Lets the keep-alive nudge reach the session while TeamConnect or this tab is in the background.
-        AdvancedSettings9.allowBackgroundInput = 1;
+        AdvancedSettings9.allowBackgroundInput = _backgroundInput ? 1 : 0;
         // Network keep-alive: stops firewalls and VPNs from dropping a quiet connection (does not count as user input).
         AdvancedSettings9.keepAliveInterval = 60000;
         _keyboardHookPreference = Math.Clamp(keyboardHookMode, 0, 2);

@@ -410,6 +410,8 @@ public partial class MainWindow : Window, IInterTabClient
     {
         tab.KeepSessionActive = enabled;
         tab.KeepAliveLastActivity = DateTime.UtcNow;
+        if (tab.Content is WindowsFormsHost { Child: RdpActiveXHost rdpHost })
+            rdpHost.SetBackgroundInput(enabled);
         UpdateKeepAliveIcon(tab);
         StatusText.Text = enabled
             ? $"{tab.Title}: the session is kept active while you are away (a short Shift press and a tiny mouse movement once a minute)"
@@ -936,6 +938,7 @@ public partial class MainWindow : Window, IInterTabClient
                 tab.OwnerWindow.StatusText.Text = "Found saved Windows credentials for this computer; Windows signs in with them if allowed…";
             }
             tab.Username = username;
+            ax.SetBackgroundInput(tab.KeepSessionActive);
             ax.ConnectTo(rdpHost, rdpPort, username, password, Math.Max(640, ax.Width), Math.Max(480, ax.Height), gatewayHost, tab.GatewayUsageMethod, tab.RedirectClipboard, tab.KeyboardHookMode);
             PasswordBox.Clear();
 
