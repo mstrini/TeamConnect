@@ -172,6 +172,7 @@ public partial class MainWindow : Window, IInterTabClient
             foreach (var bookmark in await _bookmarkStore.LoadAsync())
             {
                 bookmark.Tags = RdpBookmark.NormalizeTags(bookmark.Tags);
+                bookmark.Description = RdpBookmark.NormalizeDescription(bookmark.Description);
                 bookmark.SshJumpHost = SshTunnel.ValidateDestination(bookmark.SshJumpHost ?? "") is null ? bookmark.SshJumpHost!.Trim() : "";
                 bookmark.Protocol = RdpBookmark.NormalizeProtocol(bookmark.Protocol);
                 _bookmarks.Add(bookmark);
@@ -1750,6 +1751,7 @@ public partial class MainWindow : Window, IInterTabClient
         current.KeepSessionActive = updated.KeepSessionActive;
         current.PasswordFromKeePassXc = updated.PasswordFromKeePassXc;
         current.Tags = updated.Tags;
+        current.Description = updated.Description;
         current.SshJumpHost = updated.SshJumpHost;
         current.Protocol = updated.Protocol;
         EnsureFolderExists(current.Folder);
@@ -1757,6 +1759,35 @@ public partial class MainWindow : Window, IInterTabClient
         UpdateBookmarkView();
         if (!await SaveBookmarksAsync()) return;
         await SaveFoldersAsync();
+    }
+
+    /// <summary>Opens the edit dialog for a copy of an own bookmark; the copy is added only when the dialog is saved.</summary>
+    private async void DuplicateBookmark_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetBookmarkFromSender(sender) is not { IsCoordinatorManaged: false } source) return;
+        var template = CloneBookmark(source);
+        template.Name = $"{source.Label} (copy)";
+        var copy = PromptForBookmark(template, duplicate: true);
+        if (copy is null) return;
+
+        EnsureFolderExists(copy.Folder);
+        if (string.Equals(copy.Folder, source.Folder, StringComparison.OrdinalIgnoreCase))
+        {
+            // Right after the original.
+            foreach (var bookmark in _bookmarks.Where(bookmark => string.Equals(bookmark.Folder, copy.Folder, StringComparison.OrdinalIgnoreCase) && bookmark.Order > source.Order))
+                bookmark.Order++;
+            copy.Order = source.Order + 1;
+        }
+        else
+        {
+            copy.Order = _bookmarks.Where(bookmark => string.Equals(bookmark.Folder, copy.Folder, StringComparison.OrdinalIgnoreCase)).Select(bookmark => bookmark.Order).DefaultIfEmpty(-1).Max() + 1;
+        }
+        _bookmarks.Add(copy);
+        RefreshFolderTree();
+        UpdateBookmarkView();
+        BookmarkTiles.SelectedItem = copy;
+        if (!await SaveBookmarksAsync() || !await SaveFoldersAsync()) return;
+        StatusText.Text = $"Duplicated bookmark · {copy.Label}";
     }
 
     private async void ReservationMessage_Click(object sender, RoutedEventArgs e)
@@ -2197,13 +2228,13 @@ public partial class MainWindow : Window, IInterTabClient
         return dialog.ShowDialog() == true;
     }
 
-    private RdpBookmark? PromptForBookmark(RdpBookmark? existing = null, bool readOnly = false)
+    private RdpBookmark? PromptForBookmark(RdpBookmark? existing = null, bool readOnly = false, bool duplicate = false)
     {
         var workArea = SystemParameters.WorkArea;
         var dialogHeight = Math.Min(860, Math.Floor(workArea.Height * 0.8));
         var dialog = new Window
         {
-            Title = existing is null ? "Add bookmark" : readOnly ? "Shared connection settings" : "Edit bookmark",
+            Title = existing is null ? "Add bookmark" : readOnly ? "Shared connection settings" : duplicate ? "Duplicate bookmark" : "Edit bookmark",
             Owner = this,
             Width = 560,
             Height = dialogHeight,
@@ -2224,7 +2255,7 @@ public partial class MainWindow : Window, IInterTabClient
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
-        heading.Children.Add(new TextBlock { Text = existing is null ? "Add a connection" : readOnly ? "Shared connection settings" : "Edit connection", FontSize = 21, FontWeight = FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = existing is null ? "Add a connection" : readOnly ? "Shared connection settings" : duplicate ? "Duplicate connection" : "Edit connection", FontSize = 21, FontWeight = FontWeights.SemiBold });
         heading.Children.Add(new TextBlock { Text = "Connection details and remote desktop options", Foreground = (WpfBrush)FindResource("MutedBrush"), FontSize = 12, Margin = new Thickness(0, 4, 0, 0) });
         grid.Children.Add(heading);
 
@@ -2254,6 +2285,22 @@ public partial class MainWindow : Window, IInterTabClient
             Text = string.Join(", ", existing?.Tags ?? []),
             IsReadOnly = readOnly,
             ToolTip = $"Separate tags with commas, e.g. \"build, windows 11, gpu\". Up to {RdpBookmark.MaximumTagCount} tags."
+        };
+        var description = new WpfTextBox
+        {
+            Text = (existing?.Description ?? "").Replace("\n", Environment.NewLine),
+            IsReadOnly = readOnly,
+            MaxLength = RdpBookmark.MaximumDescriptionLength,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalContentAlignment = WpfVerticalAlignment.Top,
+            // The shared dialog text box style has a fixed single-line height.
+            Height = double.NaN,
+            MinHeight = 76,
+            MaxHeight = 180,
+            Padding = new Thickness(8, 6, 8, 6),
+            ToolTip = "Optional notes about this computer, e.g. what it is used for or whom to ask. Shown behind the (i) icon on the tile."
         };
         var sshJumpHost = new WpfTextBox
         {
@@ -2320,6 +2367,7 @@ public partial class MainWindow : Window, IInterTabClient
         fields.Children.Add(usernameField);
         AddField(fields, "Folder", folder);
         AddField(fields, readOnly ? "Tags" : "Tags (comma-separated, optional)", tags);
+        AddField(fields, readOnly ? "Description" : "Description (optional)", description);
         var jumpHostField = CreateBookmarkField("SSH jump host (optional, e.g. a host alias from your SSH config)", sshJumpHost);
         fields.Children.Add(jumpHostField);
         var rdpOnlyFields = new StackPanel();
@@ -2357,7 +2405,7 @@ public partial class MainWindow : Window, IInterTabClient
         if (!readOnly)
         {
             close.Margin = new Thickness(0, 0, 8, 0);
-            var save = new WpfButton { Content = "Save bookmark", MinWidth = 130, Height = 38, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
+            var save = new WpfButton { Content = duplicate ? "Save copy" : "Save bookmark", MinWidth = 130, Height = 38, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
             buttons.Children.Add(save);
             save.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
         }
@@ -2407,6 +2455,7 @@ public partial class MainWindow : Window, IInterTabClient
             KeepSessionActive = keepActive.IsChecked == true,
             PasswordFromKeePassXc = passwordFromKeePassXc.IsChecked == true,
             Tags = RdpBookmark.ParseTags(tags.Text),
+            Description = RdpBookmark.NormalizeDescription(description.Text),
             SshJumpHost = jumpHostText,
             Protocol = selectedProtocol
         };
@@ -2531,6 +2580,7 @@ public partial class MainWindow : Window, IInterTabClient
                         RedirectClipboard = machine.RedirectClipboard,
                         KeyboardHookMode = Math.Clamp(machine.KeyboardHookMode, 0, 2),
                         Tags = RdpBookmark.NormalizeTags(machine.Tags),
+                        Description = RdpBookmark.NormalizeDescription(machine.Description),
                         IsCoordinatorManaged = true,
                         CoordinatorFolderName = folder.Name,
                         CoordinatorStatus = status,
@@ -2756,6 +2806,7 @@ public partial class MainWindow : Window, IInterTabClient
         KeepSessionActive = source.KeepSessionActive,
         PasswordFromKeePassXc = source.PasswordFromKeePassXc,
         Tags = [.. source.Tags],
+        Description = source.Description,
         SshJumpHost = source.SshJumpHost,
         Protocol = source.Protocol
     };
@@ -2836,7 +2887,8 @@ public partial class MainWindow : Window, IInterTabClient
                 || bookmark.Username.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || bookmark.Folder.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || bookmark.CoordinatorFolderName.Contains(term, StringComparison.OrdinalIgnoreCase)
-                || tags.Any(tag => tag.Contains(term, StringComparison.OrdinalIgnoreCase))))
+                || tags.Any(tag => tag.Contains(term, StringComparison.OrdinalIgnoreCase))
+                || (bookmark.Description ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)))
                 return false;
         }
         return true;
@@ -2950,12 +3002,174 @@ public partial class MainWindow : Window, IInterTabClient
         grid.Children.Add(icon);
         grid.Children.Add(name);
         grid.Children.Add(countBadge);
-        return new TreeViewItem
+        var item = new TreeViewItem
         {
             Header = new Border { Padding = new Thickness(5, 3, 5, 3), Background = WpfBrushes.Transparent, Child = grid },
             Tag = tag,
             AllowDrop = tag != AllFolders && !isCoordinatorFolder
         };
+        if (!isCoordinatorFolder)
+        {
+            // Own folders (and "All folders", which adds to Favorites): add a bookmark right there.
+            var add = new System.Windows.Controls.MenuItem { Header = tag == AllFolders ? "Add bookmark…" : $"Add bookmark to \"{label}\"…" };
+            add.Click += (_, e) =>
+            {
+                _selectedBookmarkFolder = tag;
+                item.IsSelected = true;
+                AddBookmark_Click(add, e);
+            };
+            item.ContextMenu = new System.Windows.Controls.ContextMenu();
+            item.ContextMenu.Items.Add(add);
+            if (tag != AllFolders)
+            {
+                var rename = new System.Windows.Controls.MenuItem { Header = "Rename folder…" };
+                rename.Click += async (_, _) => await RenameFolderAsync(tag);
+                var delete = new System.Windows.Controls.MenuItem
+                {
+                    Header = "Delete folder…",
+                    // The default folder: new and imported bookmarks land there.
+                    IsEnabled = !IsDefaultFolder(tag),
+                    ToolTip = IsDefaultFolder(tag) ? "Favorites is the default folder and cannot be deleted." : null
+                };
+                ToolTipService.SetShowOnDisabled(delete, true);
+                delete.Click += async (_, _) => await DeleteFolderAsync(tag);
+                item.ContextMenu.Items.Add(new Separator());
+                item.ContextMenu.Items.Add(rename);
+                item.ContextMenu.Items.Add(delete);
+            }
+        }
+        return item;
+    }
+
+    private const string DefaultFolder = "Favorites";
+
+    private static bool IsDefaultFolder(string folder) => string.Equals(folder, DefaultFolder, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsInFolder(RdpBookmark bookmark, string folder) => string.Equals(bookmark.Folder, folder, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Renames a folder and moves its bookmarks along; a name that already exists merges the two folders.</summary>
+    private async Task RenameFolderAsync(string folder)
+    {
+        var newName = PromptForFolderName("Rename folder", "Rename", folder);
+        if (newName is null || string.Equals(newName, folder, StringComparison.Ordinal)) return;
+        var target = _folders.FirstOrDefault(existing => !string.Equals(existing, folder, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(existing, newName, StringComparison.OrdinalIgnoreCase));
+        var merge = target is not null;
+        target ??= newName;
+
+        var moved = _bookmarks.Where(bookmark => IsInFolder(bookmark, folder)).OrderBy(bookmark => bookmark.Order).ToList();
+        var nextOrder = merge ? _bookmarks.Where(bookmark => IsInFolder(bookmark, target)).Select(bookmark => bookmark.Order).DefaultIfEmpty(-1).Max() + 1 : 0;
+        foreach (var bookmark in moved)
+        {
+            bookmark.Folder = target;
+            if (merge) bookmark.Order = nextOrder++;
+        }
+        var index = _folders.IndexOf(_folders.First(existing => string.Equals(existing, folder, StringComparison.OrdinalIgnoreCase)));
+        if (merge) _folders.RemoveAt(index);
+        else _folders[index] = target;
+
+        _selectedBookmarkFolder = target;
+        RefreshFolderTree();
+        UpdateBookmarkView();
+        if (!await SaveBookmarksAsync() || !await SaveFoldersAsync()) return;
+        StatusText.Text = merge
+            ? $"Merged folder {folder} into {target} · {moved.Count} {(moved.Count == 1 ? "bookmark" : "bookmarks")} moved"
+            : $"Renamed folder {folder} to {target}";
+    }
+
+    /// <summary>Deletes a folder; its bookmarks are moved to Favorites or deleted, as the user chooses.</summary>
+    private async Task DeleteFolderAsync(string folder)
+    {
+        if (IsDefaultFolder(folder)) return;
+        var contained = _bookmarks.Where(bookmark => IsInFolder(bookmark, folder)).OrderBy(bookmark => bookmark.Order).ToList();
+        var choice = ConfirmDeleteFolder(folder, contained.Count);
+        if (choice == FolderDeleteChoice.Cancel) return;
+
+        if (choice == FolderDeleteChoice.MoveToDefault)
+        {
+            EnsureFolderExists(DefaultFolder);
+            var nextOrder = _bookmarks.Where(bookmark => IsInFolder(bookmark, DefaultFolder)).Select(bookmark => bookmark.Order).DefaultIfEmpty(-1).Max() + 1;
+            foreach (var bookmark in contained)
+            {
+                bookmark.Folder = DefaultFolder;
+                bookmark.Order = nextOrder++;
+            }
+        }
+        else
+        {
+            foreach (var bookmark in contained)
+                _bookmarks.Remove(bookmark);
+        }
+        if (_folders.FirstOrDefault(existing => string.Equals(existing, folder, StringComparison.OrdinalIgnoreCase)) is { } entry)
+            _folders.Remove(entry);
+
+        if (string.Equals(_selectedBookmarkFolder, folder, StringComparison.OrdinalIgnoreCase))
+            _selectedBookmarkFolder = choice == FolderDeleteChoice.MoveToDefault ? DefaultFolder : AllFolders;
+        RefreshFolderTree();
+        UpdateBookmarkView();
+        if (!await SaveBookmarksAsync() || !await SaveFoldersAsync()) return;
+        StatusText.Text = contained.Count == 0
+            ? $"Deleted folder · {folder}"
+            : choice == FolderDeleteChoice.MoveToDefault
+                ? $"Deleted folder {folder} · {contained.Count} {(contained.Count == 1 ? "bookmark" : "bookmarks")} moved to {DefaultFolder}"
+                : $"Deleted folder {folder} and {contained.Count} {(contained.Count == 1 ? "bookmark" : "bookmarks")}";
+    }
+
+    private enum FolderDeleteChoice { Cancel, MoveToDefault, DeleteBookmarks }
+
+    private FolderDeleteChoice ConfirmDeleteFolder(string folder, int bookmarkCount)
+    {
+        var dialog = new Window
+        {
+            Title = "Delete folder?",
+            Owner = this,
+            Width = 500,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            Background = (WpfBrush)FindResource("PanelBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
+        };
+        var layout = new StackPanel { Margin = new Thickness(22) };
+        layout.Children.Add(new TextBlock { Text = $"Delete folder ‘{folder}’?", FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        layout.Children.Add(new TextBlock
+        {
+            Text = bookmarkCount == 0
+                ? "The folder is empty."
+                : $"It contains {bookmarkCount} {(bookmarkCount == 1 ? "bookmark" : "bookmarks")}. Move {(bookmarkCount == 1 ? "it" : "them")} to {DefaultFolder}, or delete {(bookmarkCount == 1 ? "it" : "them")} together with the folder?",
+            Foreground = (WpfBrush)FindResource("MutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 10, 0, 18)
+        });
+        var choice = FolderDeleteChoice.Cancel;
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
+        WpfButton AddButton(string text, FolderDeleteChoice result, bool accent = false, bool danger = false)
+        {
+            var button = new WpfButton { Content = text, MinWidth = 86, Height = 36, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(8, 0, 0, 0) };
+            if (accent) { button.Background = (WpfBrush)FindResource("AccentBrush"); button.BorderBrush = button.Background; }
+            if (danger) { button.Background = new SolidColorBrush(WpfColor.FromRgb(157, 56, 67)); button.BorderBrush = button.Background; button.Foreground = WpfBrushes.White; }
+            button.Click += (_, _) => { choice = result; dialog.Close(); };
+            buttons.Children.Add(button);
+            return button;
+        }
+        var cancel = AddButton("Cancel", FolderDeleteChoice.Cancel);
+        cancel.IsCancel = true;
+        cancel.Margin = new Thickness(0);
+        if (bookmarkCount == 0)
+        {
+            AddButton("Delete folder", FolderDeleteChoice.MoveToDefault, danger: true).IsDefault = true;
+        }
+        else
+        {
+            AddButton($"Delete folder and {(bookmarkCount == 1 ? "bookmark" : "bookmarks")}", FolderDeleteChoice.DeleteBookmarks, danger: true);
+            AddButton($"Move to {DefaultFolder}", FolderDeleteChoice.MoveToDefault, accent: true).IsDefault = true;
+        }
+        layout.Children.Add(buttons);
+        dialog.Content = layout;
+        dialog.Loaded += (_, _) => cancel.Focus();
+        dialog.ShowDialog();
+        return choice;
     }
 
     private async void AddFolder_Click(object sender, RoutedEventArgs e)
@@ -2970,11 +3184,11 @@ public partial class MainWindow : Window, IInterTabClient
         StatusText.Text = $"Created folder · {folder}";
     }
 
-    private string? PromptForFolderName()
+    private string? PromptForFolderName(string title = "Create folder", string confirmText = "Create folder", string initialName = "")
     {
         var dialog = new Window
         {
-            Title = "Create folder",
+            Title = title,
             Owner = this,
             Width = 400,
             Height = 220,
@@ -2991,12 +3205,12 @@ public partial class MainWindow : Window, IInterTabClient
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.Children.Add(new TextBlock { Text = "Folder name", FontSize = 14, FontWeight = FontWeights.SemiBold });
-        var name = new WpfTextBox { MinWidth = 300, Margin = new Thickness(0, 9, 0, 0), Padding = new Thickness(8, 6, 8, 6) };
+        var name = new WpfTextBox { Text = initialName, MinWidth = 300, Margin = new Thickness(0, 9, 0, 0), Padding = new Thickness(8, 6, 8, 6) };
         Grid.SetRow(name, 1);
         layout.Children.Add(name);
         var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
         buttons.Children.Add(new WpfButton { Content = "Cancel", MinWidth = 88, Margin = new Thickness(0, 0, 8, 0), IsCancel = true });
-        var create = new WpfButton { Content = "Create folder", MinWidth = 100, IsDefault = true, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush") };
+        var create = new WpfButton { Content = confirmText, MinWidth = 100, IsDefault = true, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush") };
         create.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
         buttons.Children.Add(create);
         Grid.SetRow(buttons, 3);
@@ -3057,6 +3271,7 @@ public partial class MainWindow : Window, IInterTabClient
                 bookmark.GatewayUsageMethod = Math.Clamp(bookmark.GatewayUsageMethod, 0, 3);
                 bookmark.KeyboardHookMode = Math.Clamp(bookmark.KeyboardHookMode, 0, 2);
                 bookmark.Tags = RdpBookmark.NormalizeTags(bookmark.Tags);
+                bookmark.Description = RdpBookmark.NormalizeDescription(bookmark.Description);
                 bookmark.SshJumpHost = SshTunnel.ValidateDestination(bookmark.SshJumpHost ?? "") is null ? bookmark.SshJumpHost!.Trim() : "";
                 bookmark.Protocol = RdpBookmark.NormalizeProtocol(bookmark.Protocol);
                 EnsureFolderExists(bookmark.Folder);
@@ -3122,6 +3337,86 @@ public partial class MainWindow : Window, IInterTabClient
         _ = ConnectBookmarkAsync(bookmark);
     }
 
+    private void BookmarkDescription_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // Handled for every click, so a double-click on the icon does not also connect.
+        e.Handled = true;
+        if (e.ClickCount != 1 || sender is not FrameworkElement { DataContext: RdpBookmark { HasDescription: true } bookmark }) return;
+        BookmarkTiles.SelectedItem = bookmark;
+        ShowBookmarkDescription(bookmark);
+    }
+
+    /// <summary>Read-only view of a bookmark's description; long texts scroll, and the text can be selected and copied.</summary>
+    private void ShowBookmarkDescription(RdpBookmark bookmark)
+    {
+        var workArea = SystemParameters.WorkArea;
+        var dialog = new Window
+        {
+            Title = $"Description · {bookmark.Label}",
+            Owner = this,
+            Width = 560,
+            SizeToContent = SizeToContent.Height,
+            MinWidth = 400,
+            MinHeight = 240,
+            MaxHeight = Math.Floor(workArea.Height * 0.85),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.CanResize,
+            ShowInTaskbar = false,
+            Background = (WpfBrush)FindResource("PanelBrush"),
+            Foreground = (WpfBrush)FindResource("TextBrush")
+        };
+        dialog.Resources.Add(typeof(WpfTextBox), FindResource("BookmarkDialogTextBoxStyle"));
+        var grid = new Grid { Margin = new Thickness(22) };
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+        heading.Children.Add(new TextBlock { Text = bookmark.Label, FontSize = 20, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        heading.Children.Add(new TextBlock
+        {
+            Text = bookmark.IsCoordinatorManaged ? $"{bookmark.Host} · shared by the Coordinator" : bookmark.Host,
+            Foreground = (WpfBrush)FindResource("MutedBrush"),
+            FontSize = 12,
+            Margin = new Thickness(0, 4, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        grid.Children.Add(heading);
+
+        var text = new WpfTextBox
+        {
+            Text = bookmark.Description.Replace("\n", Environment.NewLine),
+            IsReadOnly = true,
+            IsReadOnlyCaretVisible = false,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalContentAlignment = WpfVerticalAlignment.Top,
+            // The shared dialog text box style has a fixed single-line height; this one fills its row instead.
+            Height = double.NaN,
+            VerticalAlignment = WpfVerticalAlignment.Stretch,
+            MinHeight = 100,
+            // Limits only the initial size for long texts; lifted once the dialog is shown (see Loaded below).
+            MaxHeight = 420,
+            Padding = new Thickness(10)
+        };
+        Grid.SetRow(text, 1);
+        grid.Children.Add(text);
+        var close = new WpfButton { Content = "Close", MinWidth = 96, Height = 38, IsCancel = true, IsDefault = true, HorizontalAlignment = WpfHorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+        close.Click += (_, _) => dialog.Close();
+        Grid.SetRow(close, 2);
+        grid.Children.Add(close);
+        dialog.Content = grid;
+        dialog.Loaded += (_, _) =>
+        {
+            // Keep the fitted size, then let the text follow manual resizing.
+            dialog.SizeToContent = SizeToContent.Manual;
+            text.MaxHeight = double.PositiveInfinity;
+            text.Focus();
+            text.ScrollToHome();
+        };
+        dialog.ShowDialog();
+    }
+
     private void ReservationMessage_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ClickCount != 2 || sender is not FrameworkElement { DataContext: RdpBookmark bookmark }) return;
@@ -3146,6 +3441,10 @@ public partial class MainWindow : Window, IInterTabClient
             else if (item.Header?.ToString() == "Delete")
             {
                 item.IsEnabled = !bookmark.IsCoordinatorManaged;
+            }
+            else if (item.Header?.ToString() == "Duplicate…")
+            {
+                item.Visibility = bookmark.IsCoordinatorManaged ? Visibility.Collapsed : Visibility.Visible;
             }
             else if (item.Header?.ToString() == "Reservation message…")
             {

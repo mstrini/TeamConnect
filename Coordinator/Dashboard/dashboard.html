@@ -32,6 +32,16 @@
 <div id="error" class="error" hidden></div>
 <main id="folders"></main>
 <p id="empty" class="empty" hidden></p>
+<dialog id="description-dialog" class="description-dialog" aria-labelledby="description-title">
+  <div class="dialog-body">
+    <div>
+      <h2 id="description-title"></h2>
+      <div id="description-host" class="muted"></div>
+    </div>
+    <div id="description-text" class="description-text" tabindex="0"></div>
+    <form method="dialog" class="dialog-buttons"><button type="submit" class="primary" autofocus>Close</button></form>
+  </div>
+</dialog>
 
 <footer class="muted">Updates every 30 seconds while this page is visible. Notes are shared hints and do not lock a desktop. Connect with the TeamConnect app.</footer>
 <script src="dashboard/dashboard.js"></script>

@@ -152,6 +152,9 @@ Install the client as described in the [user guide](https://github.com/mstrini/T
 
 Shared desktops can carry tags: set `"Tags": [ "build", "windows 11" ]` on the machine entry in `coordinator.json` (up to 12 per desktop).
 
+A desktop can also have a description, shown behind an (i) icon on the tile in the client and on the dashboard. Write it as `"Description": "First line
+Second line"`, or for longer texts as one entry per line: `"DescriptionLines": [ "Build server for the nightly pipeline.", "Ask the build team before rebooting." ]` (used when `Description` is empty; up to 8000 characters). The Coordinator reloads `coordinator.json` on save.
+
 Before connecting to a shared desktop, the client asks the Coordinator, which asks the machine's Agent for its current state over the existing mutually authenticated connection (the Agent accepts only this status request; older Agents fall back to the last heartbeat after 3 seconds). The Coordinator also remembers for two minutes who has just started connecting, so two users connecting at nearly the same moment are warned about each other. Update the Coordinator and the Agents together to get live checks; the client falls back to the last known catalog status when the Coordinator is older or unreachable.
 
 ### Folder access for several AD groups

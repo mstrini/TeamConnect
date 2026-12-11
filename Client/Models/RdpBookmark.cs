@@ -20,6 +20,35 @@ public sealed class RdpBookmark
     /// <summary>RDP only: ask KeePassXC for the user name and password when connecting (entries with URL rdp://host).</summary>
     public bool PasswordFromKeePassXc { get; set; }
     public List<string> Tags { get; set; } = [];
+    /// <summary>Optional free text (several lines) shown behind an icon on the tile.</summary>
+    public string Description { get; set; } = "";
+    public const int MaximumDescriptionLength = 8000;
+    [JsonIgnore]
+    public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
+    /// <summary>The first lines of the description for the tile icon's tooltip; the dialog shows all of it.</summary>
+    [JsonIgnore]
+    public string DescriptionToolTip => HasDescription ? $"{PreviewText(Description)}\n\nClick to show the description." : "";
+
+    public static string NormalizeDescription(string? description)
+    {
+        var text = (description ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+        text = new string(text.Where(character => !char.IsControl(character) || character is '\n' or '\t').ToArray());
+        return text.Length > MaximumDescriptionLength ? text[..MaximumDescriptionLength] : text;
+    }
+
+    private static string PreviewText(string text)
+    {
+        const int maximumLines = 12, maximumLength = 600;
+        var lines = text.Split('\n');
+        var preview = string.Join("\n", lines.Take(maximumLines));
+        var shortened = lines.Length > maximumLines;
+        if (preview.Length > maximumLength)
+        {
+            preview = preview[..maximumLength].TrimEnd();
+            shortened = true;
+        }
+        return shortened ? preview + " …" : preview;
+    }
     /// <summary>"Rdp" (default) or "Ssh" for an SSH terminal.</summary>
     public string Protocol { get; set; } = RdpProtocol;
     public const string RdpProtocol = "Rdp";

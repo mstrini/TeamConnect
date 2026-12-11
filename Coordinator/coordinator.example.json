@@ -30,6 +30,7 @@
             "RedirectClipboard": true,
             "KeyboardHookMode": 1,
             "Tags": [ "build", "windows 11" ],
+            "DescriptionLines": [ "Build server for the nightly pipeline.", "Ask the build team before rebooting." ],
             "Status": "Unknown",
             "ConnectedUser": "",
             "ClientName": "",

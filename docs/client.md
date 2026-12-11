@@ -38,9 +38,11 @@ If you keep your passwords in [KeePassXC](https://keepassxc.org), TeamConnect ca
 
 ## Bookmarks and folders
 
-Connections are saved as bookmark tiles. **+ Add** creates one; right-click a tile to connect, edit or delete it. Tiles can be dragged to another folder; **Ctrl+drag** copies. **+ Folder** adds a folder.
+Connections are saved as bookmark tiles. **+ Add** creates one; right-click a tile to connect, edit, duplicate or delete it. **Duplicate…** opens the edit dialog for a copy; the copy is only added when you save it, and lands right after the original. Right-click a folder to add a bookmark directly to it, or to rename or delete the folder. Renaming moves its bookmarks along (a name that already exists merges the two folders); deleting asks whether its bookmarks move to **Favorites** or are deleted too. **Favorites** is the default folder and cannot be deleted. Tiles can be dragged to another folder; **Ctrl+drag** copies. **+ Folder** adds a folder.
 
-Per bookmark you can set the port, an RD Gateway, clipboard redirection, keyboard handling (where Windows key combinations go), whether to get the password from KeePassXC, tags and an SSH jump host.
+Per bookmark you can set the port, an RD Gateway, clipboard redirection, keyboard handling (where Windows key combinations go), whether to get the password from KeePassXC, tags, a description and an SSH jump host.
+
+The optional **description** is free text over several lines, for example what the computer is used for or whom to ask. Tiles with a description show an (i) icon: point at it to see the first lines, click it to read the whole text in a read-only window that scrolls for long texts. Shared desktops get their description from the Coordinator. The search also finds words in the description.
 
 **Import JSON / RDP** reads `.rdp` files or a TeamConnect JSON export; **Export** writes all bookmarks to JSON. Your data lives in `%LocalAppData%\TeamConnect` (`Bookmarks.json`, `Folders.json`). If one of these files ever cannot be read, TeamConnect keeps a copy named `….unreadable-<date>` next to it before anything can overwrite it, and tells you about it.
 
@@ -50,7 +52,7 @@ Tags are short labels such as `prod`, `office` or `windows 11`, shown as small c
 
 The search box above the folders filters all tiles:
 
-- Several words must all match (name, host, user, folder or tag).
+- Several words must all match (name, host, user, folder, tag or description).
 - `#tag` matches tags only, e.g. `#prod`. Spaces in tags can be left out: `#windows11`.
 - Clicking a tag on a tile adds it to the search.
 

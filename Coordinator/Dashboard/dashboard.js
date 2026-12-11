@@ -69,7 +69,7 @@
     }
     const status = statusLabels[displayStatus(machine)];
     const users = (machine.sessions || []).flatMap((session) => [session.user, session.clientName]);
-    return [machine.name, machine.host, machine.connectedUser, machine.clientName, ...users, machine.reservationMessage, folderName, status, ...tags]
+    return [machine.name, machine.host, machine.connectedUser, machine.clientName, ...users, machine.reservationMessage, machine.description, folderName, status, ...tags]
       .some((value) => (value || "").toLowerCase().includes(filter));
   }
 
@@ -180,6 +180,27 @@
     return form;
   }
 
+  // The first lines of a description, for the info button's tooltip.
+  function descriptionPreview(text) {
+    const lines = text.split("\n");
+    let preview = lines.slice(0, 12).join("\n");
+    let shortened = lines.length > 12;
+    if (preview.length > 600) { preview = preview.slice(0, 600).trimEnd(); shortened = true; }
+    return shortened ? `${preview} …` : preview;
+  }
+
+  // Read-only dialog with the whole description; long texts scroll inside it.
+  function showDescription(machine) {
+    const dialog = $("description-dialog");
+    $("description-title").textContent = machine.name || machine.host;
+    $("description-host").textContent = machine.host && machine.host !== machine.name ? machine.host : "";
+    const text = $("description-text");
+    text.textContent = machine.description;
+    if (dialog.open) dialog.close();
+    dialog.showModal();
+    text.scrollTop = 0;
+  }
+
   // One line per session (user, client, state) and one with its times, for machines with several sessions.
   function renderSession(session, ageSeconds) {
     const who = element("div", "detail");
@@ -211,7 +232,17 @@
     const usage = sessionUsage(machine);
     pill.append(element("span", "dot"), document.createTextNode(usage ? `${statusLabels[status]} · ${usage}` : statusLabels[status]));
     if (usage) pill.title = `${usage.replace("/", " of ")} remote sessions in use`;
-    head.append(element("div", "name", machine.name || machine.host), pill);
+    const actions = element("div", "head-actions");
+    if (machine.description) {
+      const info = element("button", "info", "i");
+      info.type = "button";
+      info.title = `${descriptionPreview(machine.description)}\n\nClick to show the description.`;
+      info.setAttribute("aria-label", "Show description");
+      info.addEventListener("click", () => showDescription(machine));
+      actions.append(info);
+    }
+    actions.append(pill);
+    head.append(element("div", "name", machine.name || machine.host), actions);
     tile.append(head);
     if (machine.host && machine.host !== machine.name) tile.append(element("div", "host", machine.port && machine.port !== 3389 ? `${machine.host}:${machine.port}` : machine.host));
 
@@ -329,6 +360,8 @@
     schedule();
   });
   $("reload").addEventListener("click", load);
+  // A click on the backdrop (outside the dialog box) closes the description.
+  $("description-dialog").addEventListener("click", (event) => { if (event.target === event.currentTarget) event.currentTarget.close(); });
   // Filtering closes an open editor (its tile may disappear).
   filterElement.addEventListener("input", () => { editing = null; render(); });
   filterElement.addEventListener("keydown", (event) => { if (event.key === "Escape") { filterElement.value = ""; editing = null; render(); } });

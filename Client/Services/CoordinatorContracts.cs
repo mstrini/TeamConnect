@@ -24,6 +24,8 @@ public sealed class CoordinatorMachine
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 1;
     public List<string> Tags { get; set; } = [];
+    /// <summary>Optional free text from the Coordinator configuration; empty from older Coordinators.</summary>
+    public string Description { get; set; } = "";
     public string Status { get; set; } = "Unknown";
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";

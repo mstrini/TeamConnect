@@ -16,6 +16,7 @@
             "Name": "Build desktop",
             "Host": "free-desktop.example.invalid",
             "Tags": [ "test", "windows 11", "gpu" ],
+            "DescriptionLines": [ "Test desktop with a GPU for rendering jobs.", "", "Please log off when you are done; ask the build team before installing drivers." ],
             "Status": "Free"
           },
           {

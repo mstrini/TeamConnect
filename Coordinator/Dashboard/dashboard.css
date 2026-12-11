@@ -111,3 +111,26 @@ button.link:hover { text-decoration: underline; }
 .editor-buttons button { padding: 4px 11px; font-size: 12.5px; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:disabled { opacity: 0.55; cursor: default; }
+
+.head-actions { flex: none; display: flex; align-items: center; gap: 6px; }
+button.info {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0;
+  border-radius: 50%; color: var(--muted); background: transparent; border: 1px solid var(--line);
+  font: 600 13px/1 Georgia, "Times New Roman", serif; font-style: italic;
+}
+button.info:hover { color: var(--accent); border-color: var(--accent); }
+.description-dialog {
+  width: min(640px, calc(100vw - 32px)); max-height: min(80vh, 760px); padding: 0; border-radius: 14px;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+}
+.description-dialog[open] { display: flex; }
+.dialog-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 20px 22px; }
+.description-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+.description-dialog h2 { font-size: 17px; overflow-wrap: anywhere; }
+.description-dialog .muted { font-size: 12.5px; overflow-wrap: anywhere; }
+.description-text {
+  flex: 1 1 auto; min-height: 80px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+}
+.description-text:focus { outline: none; border-color: var(--accent); }
+.dialog-buttons { display: flex; justify-content: flex-end; margin: 0; }

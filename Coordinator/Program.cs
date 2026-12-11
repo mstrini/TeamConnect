@@ -78,6 +78,7 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
                     RedirectClipboard = machine.RedirectClipboard,
                     KeyboardHookMode = machine.KeyboardHookMode,
                     Tags = (machine.Tags ?? []).Where(tag => !string.IsNullOrWhiteSpace(tag)).Select(tag => tag.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Take(12).ToList(),
+                    Description = machine.GetDescription(),
                     Status = state.Status,
                     ConnectedUser = state.ConnectedUser,
                     ClientName = state.ClientName,
@@ -286,6 +287,19 @@ public sealed class CoordinatorMachineConfiguration
     public bool RedirectClipboard { get; set; } = true;
     public int KeyboardHookMode { get; set; } = 1;
     public List<string> Tags { get; set; } = [];
+    /// <summary>Optional free text shown on the tile; "\n" starts a new line. DescriptionLines is easier to write for longer texts.</summary>
+    public string Description { get; set; } = "";
+    /// <summary>Alternative to Description: one entry per line (used when Description is empty).</summary>
+    public List<string> DescriptionLines { get; set; } = [];
+    public const int MaximumDescriptionLength = 8000;
+
+    public string GetDescription()
+    {
+        var text = string.IsNullOrWhiteSpace(Description) ? string.Join("\n", DescriptionLines ?? []) : Description;
+        text = text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+        text = new string(text.Where(character => !char.IsControl(character) || character is '\n' or '\t').ToArray());
+        return text.Length > MaximumDescriptionLength ? text[..MaximumDescriptionLength] : text;
+    }
     public string Status { get; set; } = "Unknown";
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";
@@ -318,6 +332,7 @@ public sealed class CoordinatorMachineResponse
     public bool RedirectClipboard { get; set; }
     public int KeyboardHookMode { get; set; }
     public List<string> Tags { get; set; } = [];
+    public string Description { get; set; } = "";
     public string Status { get; set; } = "Unknown";
     public string ConnectedUser { get; set; } = "";
     public string ClientName { get; set; } = "";
