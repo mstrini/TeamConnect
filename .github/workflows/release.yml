@@ -66,7 +66,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish coordinator API
-        run: dotnet publish Coordinator/TeamConnect.Coordinator.Api.csproj --configuration Release --runtime win-x64 --self-contained true -o artifacts/Coordinator
+        run: dotnet publish Coordinator/TeamConnect.Coordinator.Api.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=${{ env.APP_VERSION }} -o artifacts/Coordinator
 
       - name: Include coordinator configuration template
         shell: pwsh
@@ -81,13 +81,14 @@ jobs:
           Copy-Item scripts/New-TeamConnectPreviewCertificates.ps1 artifacts/Install/scripts/New-TeamConnectPreviewCertificates.ps1
 
       - name: Publish Windows agent
-        run: dotnet publish Coordinator.Agent/TeamConnect.Coordinator.Agent.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/CoordinatorAgent
+        run: dotnet publish Coordinator.Agent/TeamConnect.Coordinator.Agent.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:Version=${{ env.APP_VERSION }} -o artifacts/CoordinatorAgent
 
       - name: Include agent setup files
         shell: pwsh
         run: |
           Copy-Item Coordinator.Agent/appsettings.example.json artifacts/CoordinatorAgent/appsettings.example.json
           Copy-Item Coordinator.Agent/Install-AgentService.ps1 artifacts/CoordinatorAgent/Install-AgentService.ps1
+          Copy-Item Coordinator.Agent/Update-AgentService.ps1 artifacts/CoordinatorAgent/Update-AgentService.ps1
           Copy-Item Coordinator.Agent/README.md artifacts/CoordinatorAgent/README.md
 
       - name: Include license files in server packages

@@ -127,6 +127,22 @@ The installer validates the configuration, installs/updates the Windows service 
 
 On network firewalls, allow Coordinator → Agent TCP 8467. No Agent → Coordinator firewall rule is needed. The Coordinator process must be able to reach every configured Agent and the certificate revocation endpoints. Agent connection settings in `coordinator.json` are reloaded automatically; restart the Agent service after changing its local settings.
 
+### Updating Agents
+
+The installer also copies `Update-AgentService.ps1` into the installation directory. To update an Agent to the newest release, run it in an elevated PowerShell session on the Agent host:
+
+```powershell
+& "$env:ProgramFiles\TeamConnect\CoordinatorAgent\Update-AgentService.ps1"
+```
+
+The script downloads `TeamConnect-Agent-win-x64.zip` from the latest GitHub release and checks its SHA-256 digest. It then stops the service, replaces the binaries in the installation directory and starts the service again. If the service does not keep running, the script restores the previous version, which it keeps in `CoordinatorAgent.previous`. The configuration and logs in `%ProgramData%\TeamConnect\Agent` are not changed. The script does nothing when the installed version is already the newest one.
+
+- `-Prerelease` also considers pre-releases.
+- `-PackagePath 'C:\Install\TeamConnect-Agent-win-x64.zip'` installs a package you have already downloaded, for hosts without internet access.
+- `-Force` reinstalls the same version.
+
+Only the update script connects to GitHub, and only while you run it. The Agent service itself still opens no outbound connection.
+
 ## 5. Configure Coordinator agent entries and test
 
 In `coordinator.json`, configure the Coordinator client certificate subject and issuer, then each Agent entry. A representative Agent entry is:
