@@ -289,21 +289,36 @@
     if (!catalog) return;
     const filter = filterElement.value.trim().toLowerCase();
     const folders = catalog.folders || [];
-    renderSummary(folders.flatMap((folder) => folder.machines || []));
+    // Folders with the same name (e.g. one per AD group) are shown as one section. A machine shared through
+    // several folders is shown once, with the first folder that lists it (used for its note).
+    const groups = new Map(), seenMachines = new Set();
+    folders.forEach((folder) => {
+      const name = (folder.name || folder.id || "").trim();
+      const key = name.toLowerCase();
+      if (!groups.has(key)) groups.set(key, { name, entries: [] });
+      (folder.machines || []).forEach((machine) => {
+        const machineKey = String(machine.id).toLowerCase();
+        if (seenMachines.has(machineKey)) return;
+        seenMachines.add(machineKey);
+        groups.get(key).entries.push({ machine, folder });
+      });
+    });
+    const groupList = [...groups.values()];
+    renderSummary(groupList.flatMap((group) => group.entries.map((entry) => entry.machine)));
     const ageSeconds = (Date.now() - loadedAt) / 1000;
     foldersElement.replaceChildren();
     let shown = 0;
-    folders.forEach((folder) => {
-      const machines = (folder.machines || [])
-        .filter((machine) => matches(machine, folder.name, filter))
-        .sort((a, b) => (a.name || a.host || "").localeCompare(b.name || b.host || "", undefined, { sensitivity: "base" }));
-      if (machines.length === 0) return;
-      shown += machines.length;
+    groupList.forEach((group) => {
+      const entries = group.entries
+        .filter((entry) => matches(entry.machine, group.name, filter))
+        .sort((a, b) => (a.machine.name || a.machine.host || "").localeCompare(b.machine.name || b.machine.host || "", undefined, { sensitivity: "base" }));
+      if (entries.length === 0) return;
+      shown += entries.length;
       const section = element("section", "folder");
       const head = element("div", "folder-head");
-      head.append(element("h2", "", folder.name || folder.id), element("span", "count", `${machines.length} ${machines.length === 1 ? "desktop" : "desktops"}`));
+      head.append(element("h2", "", group.name), element("span", "count", `${entries.length} ${entries.length === 1 ? "desktop" : "desktops"}`));
       const grid = element("div", "grid");
-      machines.forEach((machine) => grid.append(renderTile(machine, folder, ageSeconds)));
+      entries.forEach((entry) => grid.append(renderTile(entry.machine, entry.folder, ageSeconds)));
       section.append(head, grid);
       foldersElement.append(section);
     });

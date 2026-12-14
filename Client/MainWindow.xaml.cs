@@ -2561,11 +2561,14 @@ public partial class MainWindow : Window, IInterTabClient
                 foreach (var machine in folder.Machines)
                 {
                     if (!Guid.TryParse(machine.Id, out var machineId)
-                        || !machineIds.Add(machineId)
                         || string.IsNullOrWhiteSpace(machine.Host)
                         || machine.Port is < 1 or > 65535
                         || machine.IdleSeconds is < 0 or > 315360000)
-                        throw new InvalidDataException($"The coordinator returned an invalid or duplicate machine in folder '{folder.Name}'.");
+                        throw new InvalidDataException($"The coordinator returned an invalid machine in folder '{folder.Name}'.");
+                    // The same machine can be shared through several folders (e.g. one per AD group); it is shown once,
+                    // in the first folder that lists it.
+                    if (!machineIds.Add(machineId))
+                        continue;
                     var status = machine.Status is "Free" or "InUse" or "Reserved" or "Offline" ? machine.Status : "Unknown";
                     bookmarks.Add(new RdpBookmark
                     {
@@ -2582,7 +2585,7 @@ public partial class MainWindow : Window, IInterTabClient
                         Tags = RdpBookmark.NormalizeTags(machine.Tags),
                         Description = RdpBookmark.NormalizeDescription(machine.Description),
                         IsCoordinatorManaged = true,
-                        CoordinatorFolderName = folder.Name,
+                        CoordinatorFolderName = folder.Name.Trim(),
                         CoordinatorStatus = status,
                         CoordinatorConnectedUser = machine.ConnectedUser,
                         CoordinatorClientName = machine.ClientName,
@@ -2845,6 +2848,10 @@ public partial class MainWindow : Window, IInterTabClient
     private void UpdateBookmarkView()
     {
         if (_bookmarkView is null) return;
+        // Shared desktops cannot be moved or copied, so the drag hint only applies to own folders.
+        BookmarkDragHint.Visibility = _selectedBookmarkFolder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
         var selected = BookmarkTiles.SelectedItem as RdpBookmark;
         _visibleBookmarks.Clear();
         foreach (var bookmark in _bookmarks)
@@ -2860,7 +2867,7 @@ public partial class MainWindow : Window, IInterTabClient
     {
         if (item is not RdpBookmark bookmark) return false;
         var selectedFolder = _selectedBookmarkFolder;
-        if (!string.IsNullOrEmpty(selectedFolder) && selectedFolder != AllFolders && !string.Equals(bookmark.Folder, selectedFolder, StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(selectedFolder) && selectedFolder != AllFolders && !string.Equals(GetFolderTag(bookmark), selectedFolder, StringComparison.OrdinalIgnoreCase))
             return false;
 
         var query = BookmarkSearch?.Text.Trim() ?? "";
@@ -2941,13 +2948,18 @@ public partial class MainWindow : Window, IInterTabClient
             IsExpanded = true,
             Tag = null
         };
-        foreach (var folder in _coordinatorFolders.OrderBy(folder => folder.Name, StringComparer.OrdinalIgnoreCase))
+        // Coordinator folders with the same name (e.g. one per AD group) are shown as one folder.
+        var sharedFolderNames = _coordinatorFolders
+            .Select(folder => folder.Name.Trim())
+            .DistinctBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase);
+        foreach (var folderName in sharedFolderNames)
         {
-            var folderTag = CoordinatorFolderPrefix + folder.Id;
-            var count = matchingBookmarks.Count(bookmark => string.Equals(bookmark.Folder, folderTag, StringComparison.OrdinalIgnoreCase));
+            var folderTag = GetCoordinatorFolderTag(folderName);
+            var count = matchingBookmarks.Count(bookmark => string.Equals(GetFolderTag(bookmark), folderTag, StringComparison.OrdinalIgnoreCase));
             if (query.Length > 0 && count == 0)
                 continue;
-            sharedFolders.Items.Add(CreateFolderTreeItem(folderTag, folder.Name, count));
+            sharedFolders.Items.Add(CreateFolderTreeItem(folderTag, folderName, count));
         }
         if (sharedFolders.Items.Count > 0)
             BookmarkFolders.Items.Add(sharedFolders);
@@ -3044,6 +3056,13 @@ public partial class MainWindow : Window, IInterTabClient
     private const string DefaultFolder = "Favorites";
 
     private static bool IsDefaultFolder(string folder) => string.Equals(folder, DefaultFolder, StringComparison.OrdinalIgnoreCase);
+
+    // Tree tag of a shared folder: built from its name, so that coordinator folders with the same name are one entry.
+    // The bookmark itself keeps "coordinator:<folder id>" in Folder, which the coordinator API calls need.
+    private static string GetCoordinatorFolderTag(string folderName) => CoordinatorFolderPrefix + folderName.Trim();
+
+    private static string GetFolderTag(RdpBookmark bookmark) =>
+        bookmark.IsCoordinatorManaged ? GetCoordinatorFolderTag(bookmark.CoordinatorFolderName) : bookmark.Folder;
 
     private static bool IsInFolder(RdpBookmark bookmark, string folder) => string.Equals(bookmark.Folder, folder, StringComparison.OrdinalIgnoreCase);
 
@@ -3461,7 +3480,7 @@ public partial class MainWindow : Window, IInterTabClient
             return;
         }
         SessionsTabs.SelectedItem = ConnectionsTab;
-        _selectedBookmarkFolder = bookmark.Folder;
+        _selectedBookmarkFolder = GetFolderTag(bookmark);
         RefreshFolderTree();
         UpdateBookmarkView();
         BookmarkTiles.SelectedItem = bookmark;

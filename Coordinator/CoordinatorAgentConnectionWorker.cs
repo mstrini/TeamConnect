@@ -85,6 +85,8 @@ public sealed class CoordinatorAgentConnectionWorker(
             if (string.IsNullOrWhiteSpace(clientCertificateSubject) || string.IsNullOrWhiteSpace(clientCertificateIssuer))
                 throw new InvalidOperationException("AgentTransport:CoordinatorClientCertificateSubject and AgentTransport:CoordinatorClientCertificateIssuer must be configured when agents are enabled.");
             ValidateMachines(machines);
+            // A machine may be listed in several folders (e.g. one per AD group); it needs only one connection.
+            machines = machines.DistinctBy(machine => machine.Id, StringComparer.OrdinalIgnoreCase).ToArray();
             using var selectedCertificate = LoadClientCertificate(clientCertificateSubject, clientCertificateIssuer);
             logger.LogInformation(
                 "Coordinator client certificate {CertificateSubject} issued by {CertificateIssuer}, valid until {NotAfter}, SHA-256 {Fingerprint} is available.",
@@ -295,17 +297,25 @@ public sealed class CoordinatorAgentConnectionWorker(
 
     private static void ValidateMachines(IEnumerable<CoordinatorMachineConfiguration> machines)
     {
-        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // The same machine ID may appear in several folders, but every entry must describe the same Agent.
+        var agents = new Dictionary<string, (string Host, int Port, string Fingerprint)>(StringComparer.OrdinalIgnoreCase);
         foreach (var machine in machines)
         {
             var agentHost = string.IsNullOrWhiteSpace(machine.AgentHost) ? machine.Host : machine.AgentHost;
             var fingerprint = NormalizeFingerprint(string.IsNullOrWhiteSpace(machine.AgentCertificateThumbprint)
                 ? machine.AgentCertificateSha256
                 : machine.AgentCertificateThumbprint);
-            if (string.IsNullOrWhiteSpace(machine.Id) || machine.Id.Length > 100 || !ids.Add(machine.Id)
+            if (string.IsNullOrWhiteSpace(machine.Id) || machine.Id.Length > 100
                 || string.IsNullOrWhiteSpace(agentHost) || machine.AgentPort is < 1 or > 65535
                 || fingerprint.Length is not (40 or 64))
-                throw new InvalidOperationException($"Agent connection configuration is invalid or duplicated for machine '{machine.Id}'.");
+                throw new InvalidOperationException($"Agent connection configuration is invalid for machine '{machine.Id}'.");
+            (string Host, int Port, string Fingerprint) agent = (agentHost.Trim(), machine.AgentPort, fingerprint);
+            if (agents.TryGetValue(machine.Id, out var existing)
+                && !(string.Equals(existing.Host, agent.Host, StringComparison.OrdinalIgnoreCase)
+                    && existing.Port == agent.Port
+                    && string.Equals(existing.Fingerprint, agent.Fingerprint, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException($"Machine '{machine.Id}' is listed more than once with different Agent connection settings.");
+            agents[machine.Id] = agent;
         }
     }
 

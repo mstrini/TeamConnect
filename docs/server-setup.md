@@ -193,6 +193,12 @@ A folder can be shared with several AD security groups. List all their SIDs in `
 - Membership is read from the user's Windows sign-in token, so nested groups count as well. After adding someone to a group, they need to sign in again (or wait for a new Kerberos ticket) before the change takes effect.
 - The same rule applies everywhere the folder is used: catalog, status page, reservation notes and the connect check.
 - A desktop can also appear in several folders, each with its own groups.
+
+### Folders with the same name
+
+Several folders can have the same `Name` but different `Id`s and groups, for example one folder per AD group. The client and the status page show them as **one** folder (the name comparison ignores case and leading/trailing spaces) containing every desktop the user may see in any of them. Permissions are still checked per folder: reservation notes and the connect check use the folder the desktop comes from.
+
+If the same desktop (same machine `Id`) is listed in several folders that a user can see, it is shown once, in the first of these folders in `coordinator.json`. Give such entries the same Agent settings (`AgentHost`, `AgentPort`, certificate pin); the Coordinator keeps one Agent connection per machine and rejects entries for the same machine that point to different Agents. Folder `Id`s must stay unique.
 - An entry that is not a valid SID (for example a typo) is ignored and grants no access; the other groups of the folder keep working. The Coordinator logs an error naming the invalid entry once, so check the log after editing the file.
 - `coordinator.json` is reloaded automatically when saved; no restart is needed.
 
