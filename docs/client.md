@@ -72,6 +72,18 @@ Right-click a shared desktop and choose **Reservation message…** to leave a no
 
 The Coordinator only shares status. Your RDP connection still goes directly to the desktop, with your own credentials.
 
+### Your own settings for a shared desktop
+
+The connection of a shared desktop (computer, port, RD Gateway, name, folder, tags, description) is set on the Coordinator. Right-click the tile and choose **Edit…** to change these settings for yourself:
+
+- **Your Windows username**, saved so you don't have to type it every time
+- **Get the password from KeePassXC**
+- **Windows key and keyboard shortcuts**
+- **Keep the session active while I'm away**. Others then do not see that your session is idle, so use it with care on a desktop you share.
+- **Share clipboard**: you can turn it off, but not on when the Coordinator has turned it off for this desktop.
+
+Your settings are saved only on your computer (`SharedDesktopSettings.json`). Only what you changed is kept, so later changes on the Coordinator still apply to the other settings. A person icon on the tile shows that your own settings are in use. **Use shared settings** in the dialog brings back the Coordinator's values.
+
 ## SSH terminals
 
 When adding a bookmark, choose the **Connection type**: *Remote desktop (RDP)* or *SSH terminal*. SSH bookmarks show a `>_` symbol on the tile and tab, remote desktops a monitor.

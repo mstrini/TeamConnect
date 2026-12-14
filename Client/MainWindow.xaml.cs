@@ -54,6 +54,7 @@ public partial class MainWindow : Window, IInterTabClient
     private readonly WindowPlacementStore _windowPlacementStore = new();
     private readonly CoordinatorSettingsStore _coordinatorSettingsStore = new();
     private readonly CoordinatorClient _coordinatorClient = new();
+    private readonly SharedDesktopSettingsStore _sharedDesktopSettings = new();
     private readonly DispatcherTimer _coordinatorRefreshTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly AppUpdateService _updateService = new();
     private readonly DispatcherTimer _updateCheckTimer = new() { Interval = TimeSpan.FromHours(4) };
@@ -201,6 +202,10 @@ public partial class MainWindow : Window, IInterTabClient
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException)
         {
             StatusText.Text = $"Could not load coordinator settings: {ex.Message}";
+        }
+        if (_sharedDesktopSettings.LoadError is { } sharedSettingsError)
+        {
+            StatusText.Text = sharedSettingsError;
         }
         RefreshFolderTree();
         UpdateBookmarkView();
@@ -819,7 +824,9 @@ public partial class MainWindow : Window, IInterTabClient
             UpdateKeepAliveIcon(tab);
         }
         await StartSessionAsync(tab, password);
-        await SaveBookmarkForConnectionAsync(tab);
+        // Shared desktops are already in the list; a local copy would not follow the coordinator's changes.
+        if (!(matchesBookmark && selectedBookmark!.IsCoordinatorManaged))
+            await SaveBookmarkForConnectionAsync(tab);
     }
 
     private async Task StartSessionAsync(SessionTab tab, string password)
@@ -1730,7 +1737,24 @@ public partial class MainWindow : Window, IInterTabClient
         if (GetBookmarkFromSender(sender) is not { } current) return;
         if (current.IsCoordinatorManaged)
         {
-            PromptForBookmark(current, readOnly: true);
+            // The connection itself is managed by the coordinator; the user changes only their own settings.
+            if (PromptForBookmark(current, readOnly: true) is not { } edited) return;
+            if (!_sharedDesktopSettings.Set(current.Id, GetSharedDesktopSettings(current, edited)))
+            {
+                StatusText.Text = "Your settings for this shared desktop could not be saved.";
+                return;
+            }
+            // Re-applied from the coordinator's values, which the bookmark keeps as defaults.
+            current.Username = current.CoordinatorDefaultUsername;
+            current.RedirectClipboard = current.CoordinatorDefaultRedirectClipboard;
+            current.KeyboardHookMode = current.CoordinatorDefaultKeyboardHookMode;
+            ApplySharedDesktopSettings(current);
+            UpdateBookmarkView();
+            if (ReferenceEquals(BookmarkTiles.SelectedItem, current))
+                UsernameBox.Text = current.Username;
+            StatusText.Text = current.HasPersonalSettings
+                ? $"Saved your settings · {current.Label}"
+                : $"Using the shared settings again · {current.Label}";
             return;
         }
 
@@ -2256,7 +2280,7 @@ public partial class MainWindow : Window, IInterTabClient
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
         heading.Children.Add(new TextBlock { Text = existing is null ? "Add a connection" : readOnly ? "Shared connection settings" : duplicate ? "Duplicate connection" : "Edit connection", FontSize = 21, FontWeight = FontWeights.SemiBold });
-        heading.Children.Add(new TextBlock { Text = "Connection details and remote desktop options", Foreground = (WpfBrush)FindResource("MutedBrush"), FontSize = 12, Margin = new Thickness(0, 4, 0, 0) });
+        heading.Children.Add(new TextBlock { Text = readOnly ? "Managed by the coordinator. You can change the user name and the options below for yourself." : "Connection details and remote desktop options", TextWrapping = TextWrapping.Wrap, Foreground = (WpfBrush)FindResource("MutedBrush"), FontSize = 12, Margin = new Thickness(0, 4, 0, 0) });
         grid.Children.Add(heading);
 
         var fields = new StackPanel();
@@ -2266,7 +2290,9 @@ public partial class MainWindow : Window, IInterTabClient
 
         var name = new WpfTextBox { Text = existing?.Name ?? "", IsReadOnly = readOnly };
         var host = new WpfTextBox { Text = existing?.Host ?? HostBox.Text, IsReadOnly = readOnly };
-        var username = new WpfTextBox { Text = existing?.Username ?? UsernameBox.Text, IsReadOnly = readOnly };
+        // For a shared desktop (readOnly), the connection is the coordinator's, but the user name, clipboard (off only),
+        // keyboard, keep-active and KeePassXC settings are the user's own.
+        var username = new WpfTextBox { Text = existing?.Username ?? UsernameBox.Text };
         var port = new WpfTextBox { Text = (existing?.Port ?? 3389).ToString(), IsReadOnly = readOnly };
         var defaultFolder = !string.IsNullOrWhiteSpace(_selectedBookmarkFolder)
             && _selectedBookmarkFolder != AllFolders
@@ -2320,15 +2346,18 @@ public partial class MainWindow : Window, IInterTabClient
         {
             Content = "Share clipboard with the remote PC",
             IsChecked = existing?.RedirectClipboard ?? true,
-            IsEnabled = !readOnly,
+            // On a shared desktop the user may turn the clipboard off, but not on when the coordinator turned it off.
+            IsEnabled = !readOnly || existing?.CoordinatorDefaultRedirectClipboard == true,
+            ToolTip = readOnly && existing?.CoordinatorDefaultRedirectClipboard == false ? "Turned off by the coordinator for this desktop." : null,
             Margin = new Thickness(0, 0, 0, 12)
         };
+        ToolTipService.SetShowOnDisabled(clipboard, true);
         var keepActive = new WpfCheckBox
         {
             Content = "Keep the session active while I'm away",
-            ToolTip = "Sends a short Shift press and a tiny mouse movement to the remote PC once a minute while the session is not used, so the server does not end it as idle. Can also be switched per tab (right-click the tab).",
+            ToolTip = "Sends a short Shift press and a tiny mouse movement to the remote PC once a minute while the session is not used, so the server does not end it as idle. Can also be switched per tab (right-click the tab)."
+                + (readOnly ? "\nOn a shared desktop, others then do not see that the session is idle." : ""),
             IsChecked = existing?.KeepSessionActive ?? false,
-            IsEnabled = !readOnly,
             Margin = new Thickness(0, 0, 0, 12)
         };
         var passwordFromKeePassXc = new WpfCheckBox
@@ -2336,10 +2365,9 @@ public partial class MainWindow : Window, IInterTabClient
             Content = "Get the password from KeePassXC",
             ToolTip = "When connecting, TeamConnect asks KeePassXC for the entries whose URL is rdp://<computer> and uses the user name and password of the one you choose. KeePassXC must be running with browser integration on.",
             IsChecked = existing?.PasswordFromKeePassXc ?? false,
-            IsEnabled = !readOnly,
             Margin = new Thickness(0, 0, 0, 12)
         };
-        var keyboardMode = new WpfComboBox { IsEnabled = !readOnly };
+        var keyboardMode = new WpfComboBox();
         keyboardMode.Items.Add(new ComboBoxItem { Content = "On this computer", Tag = 0 });
         keyboardMode.Items.Add(new ComboBoxItem { Content = "On the remote computer", Tag = 1 });
         keyboardMode.Items.Add(new ComboBoxItem { Content = "Only when using full screen", Tag = 2 });
@@ -2363,7 +2391,7 @@ public partial class MainWindow : Window, IInterTabClient
         hostPortRow.Children.Add(hostField);
         hostPortRow.Children.Add(portField);
         fields.Children.Add(hostPortRow);
-        var usernameField = CreateBookmarkField("Windows username", username);
+        var usernameField = CreateBookmarkField(readOnly ? "Your Windows username" : "Windows username", username);
         fields.Children.Add(usernameField);
         AddField(fields, "Folder", folder);
         AddField(fields, readOnly ? "Tags" : "Tags (comma-separated, optional)", tags);
@@ -2383,7 +2411,7 @@ public partial class MainWindow : Window, IInterTabClient
         {
             var ssh = IsSshSelected();
             ((TextBlock)portField.Children[0]).Text = ssh ? "SSH port" : "RDP port";
-            ((TextBlock)usernameField.Children[0]).Text = ssh ? "SSH user (optional, otherwise from your SSH config)" : "Windows username";
+            ((TextBlock)usernameField.Children[0]).Text = ssh ? "SSH user (optional, otherwise from your SSH config)" : readOnly ? "Your Windows username" : "Windows username";
             ((TextBlock)jumpHostField.Children[0]).Text = ssh
                 ? "SSH jump host (optional, ProxyJump; e.g. a host alias from your SSH config)"
                 : "SSH jump host (optional, e.g. a host alias from your SSH config)";
@@ -2400,23 +2428,42 @@ public partial class MainWindow : Window, IInterTabClient
         ApplyProtocol();
 
         var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
-        var close = new WpfButton { Content = readOnly ? "Close" : "Cancel", MinWidth = 96, Height = 38, IsCancel = true };
-        buttons.Children.Add(close);
-        if (!readOnly)
+        var close = new WpfButton { Content = "Cancel", MinWidth = 96, Height = 38, IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
+        if (readOnly && existing is not null)
         {
-            close.Margin = new Thickness(0, 0, 8, 0);
-            var save = new WpfButton { Content = duplicate ? "Save copy" : "Save bookmark", MinWidth = 130, Height = 38, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
-            buttons.Children.Add(save);
-            save.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
+            // Fills in the coordinator's values; saving then removes the user's own settings.
+            var reset = new WpfButton { Content = "Use shared settings", MinWidth = 150, Height = 38, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Replace your own settings with the coordinator's. Takes effect when you save." };
+            reset.Click += (_, _) =>
+            {
+                username.Text = existing.CoordinatorDefaultUsername;
+                clipboard.IsChecked = existing.CoordinatorDefaultRedirectClipboard;
+                keyboardMode.SelectedIndex = Math.Clamp(existing.CoordinatorDefaultKeyboardHookMode, 0, 2);
+                keepActive.IsChecked = false;
+                passwordFromKeePassXc.IsChecked = false;
+            };
+            buttons.Children.Add(reset);
         }
+        buttons.Children.Add(close);
+        var save = new WpfButton { Content = readOnly ? "Save my settings" : duplicate ? "Save copy" : "Save bookmark", MinWidth = 130, Height = 38, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
+        buttons.Children.Add(save);
+        save.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
         Grid.SetRow(buttons, 2);
         grid.Children.Add(buttons);
         dialog.Content = grid;
-        dialog.Loaded += (_, _) => { if (readOnly) close.Focus(); else name.Focus(); };
+        dialog.Loaded += (_, _) => { if (readOnly) username.Focus(); else name.Focus(); };
         if (readOnly)
         {
-            dialog.ShowDialog();
-            return null;
+            if (dialog.ShowDialog() != true) return null;
+            // Only the settings a user may change for a shared desktop.
+            return new RdpBookmark
+            {
+                Id = existing?.Id ?? Guid.NewGuid(),
+                Username = username.Text.Trim(),
+                RedirectClipboard = clipboard.IsChecked == true,
+                KeyboardHookMode = (keyboardMode.SelectedItem as ComboBoxItem)?.Tag is int sharedMode ? sharedMode : 1,
+                KeepSessionActive = keepActive.IsChecked == true,
+                PasswordFromKeePassXc = passwordFromKeePassXc.IsChecked == true
+            };
         }
         if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(host.Text)) return null;
         if (!int.TryParse(port.Text, out var portNumber) || portNumber is < 1 or > 65535)
@@ -2460,6 +2507,34 @@ public partial class MainWindow : Window, IInterTabClient
             Protocol = selectedProtocol
         };
     }
+
+    /// <summary>
+    /// Takes the coordinator's values of a freshly loaded shared desktop as its defaults and applies the user's own settings.
+    /// The clipboard can only be turned off: a user cannot share it when the coordinator does not.
+    /// </summary>
+    private void ApplySharedDesktopSettings(RdpBookmark bookmark)
+    {
+        bookmark.CoordinatorDefaultUsername = bookmark.Username;
+        bookmark.CoordinatorDefaultRedirectClipboard = bookmark.RedirectClipboard;
+        bookmark.CoordinatorDefaultKeyboardHookMode = bookmark.KeyboardHookMode;
+        var own = _sharedDesktopSettings.Get(bookmark.Id);
+        bookmark.Username = own?.Username ?? bookmark.CoordinatorDefaultUsername;
+        bookmark.RedirectClipboard = bookmark.CoordinatorDefaultRedirectClipboard && own?.RedirectClipboard != false;
+        bookmark.KeyboardHookMode = own?.KeyboardHookMode is int mode ? Math.Clamp(mode, 0, 2) : bookmark.CoordinatorDefaultKeyboardHookMode;
+        bookmark.KeepSessionActive = own?.KeepSessionActive == true;
+        bookmark.PasswordFromKeePassXc = own?.PasswordFromKeePassXc == true;
+        bookmark.HasPersonalSettings = own is { IsEmpty: false };
+    }
+
+    /// <summary>Only what differs from the coordinator's values is kept, so later changes by the administrator still apply.</summary>
+    private static SharedDesktopSettings GetSharedDesktopSettings(RdpBookmark shared, RdpBookmark edited) => new()
+    {
+        Username = string.Equals(edited.Username, shared.CoordinatorDefaultUsername, StringComparison.Ordinal) ? null : edited.Username,
+        RedirectClipboard = shared.CoordinatorDefaultRedirectClipboard && !edited.RedirectClipboard ? false : null,
+        KeyboardHookMode = edited.KeyboardHookMode == shared.CoordinatorDefaultKeyboardHookMode ? null : edited.KeyboardHookMode,
+        KeepSessionActive = edited.KeepSessionActive ? true : null,
+        PasswordFromKeePassXc = edited.PasswordFromKeePassXc ? true : null
+    };
 
     private void AddField(System.Windows.Controls.Panel fields, string label, System.Windows.Controls.Control control) =>
         fields.Children.Add(CreateBookmarkField(label, control));
@@ -2601,6 +2676,8 @@ public partial class MainWindow : Window, IInterTabClient
                     });
                 }
             }
+            foreach (var bookmark in bookmarks)
+                ApplySharedDesktopSettings(bookmark);
 
             _coordinatorFolders.Clear();
             _coordinatorFolders.AddRange(folders);

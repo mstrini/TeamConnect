@@ -75,6 +75,16 @@ public sealed class RdpBookmark
     public bool IsCoordinatorManaged { get; set; }
     [JsonIgnore]
     public string CoordinatorFolderName { get; set; } = "";
+    /// <summary>The coordinator's values for the settings a user can change for a shared desktop.</summary>
+    [JsonIgnore]
+    public string CoordinatorDefaultUsername { get; set; } = "";
+    [JsonIgnore]
+    public bool CoordinatorDefaultRedirectClipboard { get; set; } = true;
+    [JsonIgnore]
+    public int CoordinatorDefaultKeyboardHookMode { get; set; } = 1;
+    /// <summary>The user changed settings of this shared desktop for themselves.</summary>
+    [JsonIgnore]
+    public bool HasPersonalSettings { get; set; }
     [JsonIgnore]
     public string CoordinatorStatus { get; set; } = "Unknown";
     [JsonIgnore]
