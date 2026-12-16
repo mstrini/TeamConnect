@@ -159,20 +159,31 @@ public sealed class RdpBookmark
         "Offline" => "Offline",
         _ => "Status unknown"
     };
+    /// <summary>" · from LAPTOP-42" after the user name, as on the status page; empty when the computer is unknown.</summary>
+    [JsonIgnore]
+    public string CoordinatorClientSuffix => CoordinatorClientName.Length > 0 ? $" · from {CoordinatorClientName}" : "";
+
     /// <summary>
-    /// The last (re)connect rather than the logon: a user who takes over a disconnected session keeps the old logon
-    /// time, so the session length says little. The logon time stays in the tooltip; older Agents report only that.
+    /// "Last connected 8d 1h ago · idle 15m", as on the status page. The last (re)connect rather than the logon: a user
+    /// who takes over a disconnected session keeps the old logon time, so the session length says little; it is in the
+    /// tooltip. Older Agents report only the logon, which is then shown as "Session 15d 2h".
     /// </summary>
     [JsonIgnore]
-    public string CoordinatorConnectionTimeDisplay => CoordinatorLastConnectedAt is { } connected
-        ? $"Last connected: {FormatDuration(DateTimeOffset.UtcNow - connected)} ago"
-        : CoordinatorConnectedSince is { } since
-            ? $"Session: {FormatDuration(DateTimeOffset.UtcNow - since)}"
-            : "";
-    [JsonIgnore]
-    public string CoordinatorIdleDuration => CoordinatorIdleSeconds is { } seconds
-        ? FormatDuration(TimeSpan.FromSeconds(Math.Max(0, seconds)))
-        : "";
+    public string CoordinatorTimesDisplay
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (CoordinatorLastConnectedAt is { } connected)
+                parts.Add($"last connected {FormatDuration(DateTimeOffset.UtcNow - connected)} ago");
+            else if (CoordinatorConnectedSince is { } since)
+                parts.Add($"session {FormatDuration(DateTimeOffset.UtcNow - since)}");
+            if (CoordinatorIdleSeconds is { } idle)
+                parts.Add($"idle {FormatDuration(TimeSpan.FromSeconds(Math.Max(0, idle)))}");
+            var text = string.Join(" · ", parts);
+            return text.Length > 0 ? char.ToUpperInvariant(text[0]) + text[1..] : "";
+        }
+    }
     /// <summary>"Session: … (logged on …) / Last connected: …" for the session lines' tooltip, or null when nothing is known.</summary>
     [JsonIgnore]
     public string? CoordinatorSessionToolTip => CoordinatorSessions.Count > 1

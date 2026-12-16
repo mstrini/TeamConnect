@@ -75,7 +75,8 @@
     const tooltip = [];
     if (!Number.isNaN(since)) tooltip.push(`Session: ${formatDuration((Date.now() - since) / 1000)} (logged on ${formatAt(since)})`);
     if (!Number.isNaN(lastConnected)) tooltip.push(`Last connected: ${formatPointInTime(lastConnected)}`);
-    return { text: shown.join(" · "), tooltip: tooltip.join("\n") };
+    const text = shown.join(" · ");
+    return { text: text.charAt(0).toUpperCase() + text.slice(1), tooltip: tooltip.join("\n") };
   }
 
   function matches(machine, folderName, filter) {
