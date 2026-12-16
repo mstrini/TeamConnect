@@ -32,7 +32,8 @@
         <SolidColorBrush x:Key="TileIconBrush" Color="#25365A" />
         <SolidColorBrush x:Key="TileIconForegroundBrush" Color="#8EACFF" />
         <SolidColorBrush x:Key="StatusAvailableBrush" Color="#83D6A9" />
-        <SolidColorBrush x:Key="StatusUnknownBrush" Color="#E6C978" />
+        <SolidColorBrush x:Key="StatusUnknownBrush" Color="#9AA2B2" />
+        <SolidColorBrush x:Key="StatusReservedBrush" Color="#E6C978" />
         <SolidColorBrush x:Key="StatusOfflineBrush" Color="#F08080" />
         <SolidColorBrush x:Key="StatusBusyBrush" Color="#FFB86B" />
         <SolidColorBrush x:Key="ReservationBrush" Color="#3A3322" />
