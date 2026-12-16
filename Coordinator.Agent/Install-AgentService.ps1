@@ -3,7 +3,12 @@ param(
 	[string]$PublishedDirectory,
 
 	[ValidateSet('LocalService', 'NetworkService', 'LocalSystem')]
-	[string]$ServiceAccount = 'LocalService'
+	[string]$ServiceAccount = 'LocalService',
+
+	# Firewall profiles the inbound rule applies to. All by default: a VPN connection can put the Coordinator's
+	# network into the Public profile. The rule is limited to the Coordinator addresses, the port and the Agent anyway.
+	[ValidateSet('Domain', 'Private', 'Public')]
+	[string[]]$FirewallProfile = @('Domain', 'Private', 'Public')
 )
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -32,6 +37,9 @@ if (-not (Test-Path $configPath)) {
 	throw "Created a new configuration template at $configPath. Configure the machine ID, certificates, and coordinator IP, then rerun this installer. The legacy EasyConnect configuration was left untouched."
 }
 
+# The service control manager knows the built-in service accounts only by these English names, on every Windows
+# language. The localised name (e.g. German "Lokaler Dienst") is taken for an ordinary account that needs a
+# password, and the service then fails to log on and start.
 $serviceIdentity = switch ($ServiceAccount) {
 	'LocalService' { 'NT AUTHORITY\LocalService' }
 	'NetworkService' { 'NT AUTHORITY\NetworkService' }
@@ -42,7 +50,8 @@ $serviceAccountSid = switch ($ServiceAccount) {
 	'NetworkService' { 'S-1-5-20' }
 	'LocalSystem' { 'S-1-5-18' }
 }
-$serviceIdentity = ([System.Security.Principal.SecurityIdentifier]::new($serviceAccountSid)).Translate([System.Security.Principal.NTAccount]).Value
+# Only for messages, in the Windows language.
+$serviceAccountDisplayName = ([System.Security.Principal.SecurityIdentifier]::new($serviceAccountSid)).Translate([System.Security.Principal.NTAccount]).Value
 
 $configuration = Get-Content -Path $configPath -Raw | ConvertFrom-Json
 $agentSettings = $configuration.Agent
@@ -112,7 +121,57 @@ $firewallRuleName = 'TeamConnect Coordinator Agent TCP'
 Get-NetFirewallRule -DisplayName $firewallRuleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName $firewallRuleName `
 	-Direction Inbound -Action Allow -Protocol TCP -LocalPort $agentSettings.ListenPort `
-	-RemoteAddress $allowedAddresses -Program $servicePath -Profile Domain,Private | Out-Null
+	-RemoteAddress $allowedAddresses -Program $servicePath -Profile $FirewallProfile | Out-Null
+
+# The service account needs to read the Agent certificate's private key, or the service stops right after starting.
+# Grant read access to that one key file only; LocalSystem can read it already.
+function Get-PrivateKeyFile([System.Security.Cryptography.X509Certificates.X509Certificate2]$certificate) {
+	$names = @()
+	foreach ($key in @(
+			[System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($certificate),
+			[System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($certificate))) {
+		if ($null -eq $key) { continue }
+		if ($key -is [System.Security.Cryptography.RSACng] -or $key -is [System.Security.Cryptography.ECDsaCng]) {
+			$names += $key.Key.UniqueName
+		} elseif ($key -is [System.Security.Cryptography.RSACryptoServiceProvider]) {
+			$names += $key.CspKeyContainerInfo.UniqueKeyContainerName
+		}
+	}
+	$cryptoDirectory = Join-Path $env:ProgramData 'Microsoft\Crypto'
+	foreach ($name in $names | Where-Object { $_ }) {
+		foreach ($directory in 'Keys', 'RSA\MachineKeys') {
+			$path = Join-Path (Join-Path $cryptoDirectory $directory) $name
+			if (Test-Path -LiteralPath $path) { return $path }
+		}
+	}
+	return $null
+}
+
+$normalizedPin = ($agentCertificatePin -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+$agentCertificate = Get-ChildItem Cert:\LocalMachine\My | Where-Object {
+	$_.Thumbprint -eq $normalizedPin -or
+	[BitConverter]::ToString($sha256.ComputeHash($_.RawData)).Replace('-', '') -eq $normalizedPin
+} | Select-Object -First 1
+if ($null -eq $agentCertificate) {
+	Write-Warning "The Agent certificate $agentCertificatePin is not in Local Computer\Personal. Import it there; the service cannot start without it."
+} elseif (-not $agentCertificate.HasPrivateKey) {
+	Write-Warning "The Agent certificate $($agentCertificate.Subject) in Local Computer\Personal has no private key. Import it from the PFX file; the service cannot start without it."
+} elseif ($ServiceAccount -ne 'LocalSystem') {
+	$keyFile = $null
+	try { $keyFile = Get-PrivateKeyFile $agentCertificate } catch { }
+	if ($keyFile) {
+		& icacls.exe $keyFile /grant ("*{0}:(R)" -f $serviceAccountSid) | Out-Null
+		if ($LASTEXITCODE -eq 0) {
+			Write-Host "Granted $serviceAccountDisplayName read access to the private key of $($agentCertificate.Subject)."
+		} else {
+			$keyFile = $null
+		}
+	}
+	if (-not $keyFile) {
+		Write-Warning "Could not grant $serviceAccountDisplayName read access to the Agent certificate's private key. Grant it in certlm.msc: Personal > Certificates > the Agent certificate > All Tasks > Manage Private Keys."
+	}
+}
 
 if ($null -eq $service) {
 	New-Service -Name $serviceName `
@@ -125,7 +184,7 @@ if ($null -eq $service) {
 $serviceConfigurationOutput = & sc.exe config $serviceName binPath= ('"{0}"' -f $servicePath) start= auto obj= $serviceIdentity DisplayName= 'TeamConnect Coordinator Agent' 2>&1
 if ($LASTEXITCODE -ne 0) {
 	$serviceConfigurationError = $serviceConfigurationOutput -join [Environment]::NewLine
-	throw "Could not configure the TeamConnect Coordinator Agent service to run as $serviceIdentity (exit code $LASTEXITCODE). $serviceConfigurationError"
+	throw "Could not configure the TeamConnect Coordinator Agent service to run as $serviceAccountDisplayName (exit code $LASTEXITCODE). $serviceConfigurationError"
 }
 
 if ($null -ne $legacyService) {
@@ -136,5 +195,8 @@ if ($null -ne $legacyService) {
 }
 
 Start-Service -Name $serviceName
-Write-Warning "Ensure $serviceIdentity has read access to the Agent certificate's private key in Local Computer\Personal; Windows certificate private-key permissions are not changed by this installer."
+Start-Sleep -Seconds 5
+if ((Get-Service -Name $serviceName).Status -ne 'Running') {
+	Write-Warning "The service did not keep running. Check the Agent log in $logDirectory and the Windows Application event log."
+}
 Get-CimInstance Win32_Service -Filter "Name='$serviceName'" | Select-Object Name, StartName, State, StartMode

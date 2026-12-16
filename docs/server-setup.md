@@ -38,7 +38,7 @@ Permit only these paths:
 | Coordinator server | Each Agent host | TCP 8467 | Mutual-TLS status stream |
 | Agent host | Coordinator server | none required | The Agent opens no outbound session |
 
-Restrict TCP 8467 at network firewalls to the Coordinator's fixed address(es). The Agent installer adds a Windows Firewall rule scoped to the configured Coordinator IPs, listener port, program, and Domain/Private profiles. Do not expose the port to user or public networks.
+Restrict TCP 8467 at network firewalls to the Coordinator's fixed address(es). The Agent installer adds a Windows Firewall rule scoped to the configured Coordinator IPs, listener port and program, in all network profiles: a VPN connection can put the Coordinator's network in the Public profile, and the rule would then block it. `-FirewallProfile Domain,Private` narrows it. Do not expose the port to user or public networks.
 
 ## 1. Install and configure the Coordinator
 
@@ -125,7 +125,7 @@ Import an Agent certificate on its matching host; use the `Index` from `certific
 
 Install mode adds the public preview CA to **Local Computer → Trusted Root Certification Authorities**, imports only the requested leaf PFX into **Local Computer → Personal**, prompts for its password, and verifies its SHA-256 fingerprint against the manifest. For production CA-issued certificates, install the organization CA chain and the appropriate leaf certificates by your normal PKI process.
 
-The IIS application-pool identity needs read access to the Coordinator client certificate private key. Use `certlm.msc` → **Personal → Certificates** → the TeamConnect Coordinator client certificate → **All Tasks → Manage Private Keys**, then grant Read to the actual `IIS AppPool\<pool-name>` identity. On Agents, the service runs as `NT AUTHORITY\LocalService` by default; grant that identity read access to the Agent private key. Keep private-key ACLs narrow.
+The IIS application-pool identity needs read access to the Coordinator client certificate private key. Use `certlm.msc` → **Personal → Certificates** → the TeamConnect Coordinator client certificate → **All Tasks → Manage Private Keys**, then grant Read to the actual `IIS AppPool\<pool-name>` identity. On Agents, the service runs as `NT AUTHORITY\LocalService` by default; the Agent installer grants it read access to the Agent certificate's private key. Keep private-key ACLs narrow.
 
 
 ## 4. Configure and install Agents
@@ -138,7 +138,7 @@ Extract the Agent package to a local directory, open an elevated PowerShell sess
 .\Install-AgentService.ps1 -PublishedDirectory 'C:\Install\TeamConnectAgent'
 ```
 
-The installer validates the configuration, installs/updates the Windows service (as `NT AUTHORITY\LocalService` by default; `-ServiceAccount` can select another built-in service account), creates the scoped inbound Windows Firewall rule, and prepares a restricted log directory. The selected service identity needs read access to the Agent certificate's private key. The Agent writes rotating structured logs under `%ProgramData%\TeamConnect\Agent\logs` by default (up to 10 files, 10 MB each); the location can be changed through `FileLogging:Directory`. If no TeamConnect configuration exists, the installer copies the example template and stops instead of copying legacy bearer-token credentials; configure the new certificate settings and run it again. The old EasyConnect configuration remains untouched.
+The installer validates the configuration, installs/updates the Windows service (as `NT AUTHORITY\LocalService` by default; `-ServiceAccount` can select another built-in service account), creates the scoped inbound Windows Firewall rule, and prepares a restricted log directory. It also grants the selected service identity read access to the Agent certificate's private key, which must be imported into Local Computer\Personal first; if it cannot, it says so, and the permission is set in `certlm.msc` (**Manage Private Keys**). The Agent writes rotating structured logs under `%ProgramData%\TeamConnect\Agent\logs` by default (up to 10 files, 10 MB each); the location can be changed through `FileLogging:Directory`. If no TeamConnect configuration exists, the installer copies the example template and stops instead of copying legacy bearer-token credentials; configure the new certificate settings and run it again. The old EasyConnect configuration remains untouched.
 
 On network firewalls, allow Coordinator → Agent TCP 8467. No Agent → Coordinator firewall rule is needed. The Coordinator process must be able to reach every configured Agent and the certificate revocation endpoints. Agent connection settings in `coordinator.json` are reloaded automatically; restart the Agent service after changing its local settings.
 
