@@ -216,12 +216,56 @@ public partial class MainWindow : Window, IInterTabClient
             _updateCheckTimer.Tick += async (_, _) => await CheckForUpdateAsync();
             _updateCheckTimer.Start();
             _ = CheckForUpdateAsync();
+            // Install and update register it too; this repairs a handler that was removed or points elsewhere.
+            try { LaunchLinks.EnsureRegistered(); }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
         }
         if (_coordinatorBaseUrl.Length > 0)
         {
             await RefreshCoordinatorCatalogAsync();
             _coordinatorRefreshTimer.Start();
         }
+
+        LaunchLinks.StartListening(link => Dispatcher.InvokeAsync(() => OpenLaunchLinkAsync(link)));
+        if (App.PendingLaunchLink is { } pendingLink)
+        {
+            App.PendingLaunchLink = null;
+            await OpenLaunchLinkAsync(pendingLink);
+        }
+    }
+
+    /// <summary>Opens the desktop a teamconnect:// link names, through the same checks and warnings as a double-click.</summary>
+    private async Task OpenLaunchLinkAsync(string link)
+    {
+        BringToFront();
+        if (!LaunchLinks.TryGetDesktopId(link, out var id))
+        {
+            StatusText.Text = "The TeamConnect link is not valid.";
+            return;
+        }
+        var bookmark = _coordinatorBookmarks.FirstOrDefault(candidate => candidate.Id == id)
+            ?? _bookmarks.FirstOrDefault(candidate => candidate.Id == id);
+        if (bookmark is null && _coordinatorBaseUrl.Length > 0)
+        {
+            // Shared since the last refresh, perhaps.
+            await RefreshCoordinatorCatalogAsync();
+            bookmark = _coordinatorBookmarks.FirstOrDefault(candidate => candidate.Id == id);
+        }
+        if (bookmark is null)
+        {
+            StatusText.Text = _coordinatorBaseUrl.Length > 0
+                ? "The linked desktop is not shared with you by this coordinator."
+                : "The linked desktop is unknown: connect TeamConnect to the coordinator first.";
+            return;
+        }
+        await ConnectBookmarkAsync(bookmark);
+    }
+
+    private void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized)
+            WindowState = _lastNonMinimizedState;
+        Activate();
     }
 
     private async Task CheckForUpdateAsync()

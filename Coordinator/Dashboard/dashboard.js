@@ -282,6 +282,13 @@
       tile.append(tags);
     }
     tile.append(renderNote(machine, folder));
+    if (guidPattern.test(machine.id || "")) {
+      // Handled by the TeamConnect client (teamconnect://), which opens the desktop it knows by this id.
+      const open = element("a", "open", "Open in TeamConnect");
+      open.href = `teamconnect://connect/${machine.id}`;
+      open.title = "Connect with the TeamConnect client on this computer";
+      tile.append(open);
+    }
     return tile;
   }
 

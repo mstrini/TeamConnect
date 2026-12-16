@@ -69,6 +69,13 @@ button:hover { border-color: var(--accent); }
 .tile-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
 .host { color: var(--muted); font-size: 12.5px; margin-top: -4px; overflow-wrap: anywhere; }
+/* At the bottom of the tile, so the buttons of a row line up. */
+.open {
+  margin-top: auto; align-self: flex-start; font-size: 12.5px; font-weight: 600; text-decoration: none;
+  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 7px; padding: 3px 11px;
+}
+.open:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .pill {
   flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600;
   color: var(--status); border: 1px solid color-mix(in srgb, var(--status) 45%, transparent);

@@ -55,6 +55,9 @@ public partial class App : System.Windows.Application
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) =>
         Dispatcher.BeginInvoke(ApplyWindowsTheme);
 
+    /// <summary>The teamconnect:// link this process was started with, opened once the main window has loaded.</summary>
+    internal static string? PendingLaunchLink { get; set; }
+
     /// <summary>True while the light palette is applied.</summary>
     internal static bool IsLightTheme { get; private set; }
 

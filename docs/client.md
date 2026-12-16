@@ -58,9 +58,9 @@ The search box above the folders filters all tiles:
 
 ## Shared desktops
 
-If your team runs a Coordinator, click **Coordinator** and enter its address. Shared desktops then appear under **Shared by coordinator**, in the folders your Windows account is allowed to see. Each tile shows the current status: **Available**, **In use** (by whom, from which computer, for how long, idle time; the tooltip shows the logon time and when someone last connected to the session), **Reserved** with a note, or **Offline**.
+If your team runs a Coordinator, click **Coordinator** and enter its address. Shared desktops then appear under **Shared by coordinator**, in the folders your Windows account is allowed to see. Each tile shows the current status as a badge in its top right corner: **Available**, **In use** (by whom, from which computer, when they last connected, idle time; the tooltip shows the logon time, i.e. how long the session has been running), **Reserved** with a note, or **Offline**.
 
-A Windows Server allows two remote sessions at the same time (besides the console). While one of them is free, its tile stays **Available** and shows how many are in use, for example **Available · 1/2 sessions**; connecting then gives you a session of your own without disconnecting anyone, so TeamConnect does not warn. Only when all are in use does it warn, listing every session (user, computer, disconnected, idle time). The tile's tooltip lists all sessions. A reservation note applies to the whole server.
+A Windows Server allows two remote sessions at the same time (besides the console). While one of them is free, its tile stays **Available** and shows how many are in use, for example **Available · 1/2**; connecting then gives you a session of your own without disconnecting anyone, so TeamConnect does not warn. Only when all are in use does it warn, listing every session (user, computer, disconnected, idle time). The tile's tooltip lists all sessions. A reservation note applies to the whole server.
 
 Right before you connect, TeamConnect asks the Coordinator for the live status of that desktop. You get a warning, and connect only after confirming, if:
 
@@ -71,6 +71,14 @@ Right before you connect, TeamConnect asks the Coordinator for the live status o
 Right-click a shared desktop and choose **Reservation message…** to leave a note for others, e.g. "Running tests until 3 pm". It is shown on the tile and in the warning; it does not lock the desktop. Hover over the note to see who last changed it and when; the dialog shows this too. Notes can also be edited on the Coordinator's status page in the browser.
 
 The Coordinator only shares status. Your RDP connection still goes directly to the desktop, with your own credentials.
+
+### Opening a desktop from the status page
+
+Each tile on the Coordinator's status page has an **Open in TeamConnect** button. It opens a `teamconnect://` link, which TeamConnect registers for your Windows account when it is installed or updated (and removes when it is uninstalled). The first time, the browser asks whether it may open TeamConnect; allow it for the status page to skip the question from then on.
+
+If TeamConnect is already running, the desktop opens there, in a new tab; otherwise TeamConnect starts. Starting TeamConnect yourself still opens another window as before. The connection goes through the same checks as a double-click on the tile, including the warning when someone else is connected or the desktop is reserved.
+
+A link only names a desktop by its id: TeamConnect opens it only if it already knows that desktop from your Coordinator (or your own bookmarks). Host names or connection settings in a link are never used, so a link on another web site cannot make TeamConnect connect anywhere else.
 
 ### Your own settings for a shared desktop
 

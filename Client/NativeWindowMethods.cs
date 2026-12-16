@@ -55,6 +55,12 @@ internal static class NativeWindowMethods
     [DllImport("user32.dll")]
     internal static extern bool ReleaseCapture();
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint serverProcessId);
+
+    [DllImport("user32.dll")]
+    internal static extern bool AllowSetForegroundWindow(uint processId);
+
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     internal static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
