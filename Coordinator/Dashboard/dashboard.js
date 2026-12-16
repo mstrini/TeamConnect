@@ -55,9 +55,27 @@
     return `${minutes}m`;
   }
 
+  function formatAt(milliseconds) {
+    return new Date(milliseconds).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+  }
+
   function formatPointInTime(milliseconds) {
-    const at = new Date(milliseconds).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
-    return `${at} (${formatDuration((Date.now() - milliseconds) / 1000)} ago)`;
+    return `${formatAt(milliseconds)} (${formatDuration((Date.now() - milliseconds) / 1000)} ago)`;
+  }
+
+  // As in the client: the tile shows the last (re)connect, because a user who takes over a disconnected session keeps
+  // the old logon time, so the session length says little; it goes in the tooltip. Older Agents report only the logon.
+  function connectionTimes(loggedOnAt, lastConnectedAt, idleSeconds, ageSeconds) {
+    const since = loggedOnAt ? Date.parse(loggedOnAt) : NaN;
+    const lastConnected = lastConnectedAt ? Date.parse(lastConnectedAt) : NaN;
+    const shown = [];
+    if (!Number.isNaN(lastConnected)) shown.push(`last connected ${formatDuration((Date.now() - lastConnected) / 1000)} ago`);
+    else if (!Number.isNaN(since)) shown.push(`session ${formatDuration((Date.now() - since) / 1000)}`);
+    if (typeof idleSeconds === "number") shown.push(`idle ${formatDuration(idleSeconds + ageSeconds)}`);
+    const tooltip = [];
+    if (!Number.isNaN(since)) tooltip.push(`Session: ${formatDuration((Date.now() - since) / 1000)} (logged on ${formatAt(since)})`);
+    if (!Number.isNaN(lastConnected)) tooltip.push(`Last connected: ${formatPointInTime(lastConnected)}`);
+    return { text: shown.join(" · "), tooltip: tooltip.join("\n") };
   }
 
   function matches(machine, folderName, filter) {
@@ -209,19 +227,16 @@
     const state = session.state === "Disconnected" ? "disconnected" : "";
     const extra = [where, state].filter(Boolean).join(", ");
     if (extra) who.append(element("span", "muted", ` · ${extra}`));
-    const since = session.loggedOnAt ? Date.parse(session.loggedOnAt) : NaN;
-    const lastConnected = session.lastConnectedAt ? Date.parse(session.lastConnectedAt) : NaN;
-    const times = [];
-    if (!Number.isNaN(since)) times.push(`session ${formatDuration((Date.now() - since) / 1000)}`);
-    if (typeof session.idleSeconds === "number") times.push(`idle ${formatDuration(session.idleSeconds + ageSeconds)}`);
-    const tooltip = [];
-    if (!Number.isNaN(since)) tooltip.push(`Logged on: ${formatPointInTime(since)}`);
-    if (!Number.isNaN(lastConnected)) tooltip.push(`Last connected: ${formatPointInTime(lastConnected)}`);
-    if (tooltip.length) who.title = tooltip.join("\n");
-    if (!times.length) return [who];
-    const timesElement = element("div", "detail muted", times.join(" · "));
-    if (tooltip.length) timesElement.title = who.title;
-    return [who, timesElement];
+    return [who, ...renderTimes(who, connectionTimes(session.loggedOnAt, session.lastConnectedAt, session.idleSeconds, ageSeconds))];
+  }
+
+  // The times line under a user, with the full times as tooltip on both lines.
+  function renderTimes(who, times) {
+    if (times.tooltip) who.title = times.tooltip;
+    if (!times.text) return [];
+    const timesElement = element("div", "detail muted", times.text);
+    if (times.tooltip) timesElement.title = times.tooltip;
+    return [timesElement];
   }
 
   function renderTile(machine, folder, ageSeconds) {
@@ -253,22 +268,7 @@
       const who = element("div", "detail");
       who.append(document.createTextNode(machine.connectedUser));
       if (machine.clientName) who.append(element("span", "muted", ` · from ${machine.clientName}`));
-      tile.append(who);
-      const times = [];
-      const since = machine.connectedSince ? Date.parse(machine.connectedSince) : NaN;
-      if (!Number.isNaN(since)) times.push(`session ${formatDuration((Date.now() - since) / 1000)}`);
-      if (typeof machine.idleSeconds === "number") times.push(`idle ${formatDuration(machine.idleSeconds + ageSeconds)}`);
-      // Logon time vs. last (re)connect: a user who takes over their disconnected session keeps the old logon time.
-      const lastConnected = machine.lastConnectedAt ? Date.parse(machine.lastConnectedAt) : NaN;
-      const tooltip = [];
-      if (!Number.isNaN(since)) tooltip.push(`Logged on: ${formatPointInTime(since)}`);
-      if (!Number.isNaN(lastConnected)) tooltip.push(`Last connected: ${formatPointInTime(lastConnected)}`);
-      if (tooltip.length) who.title = tooltip.join("\n");
-      if (times.length) {
-        const timesElement = element("div", "detail muted", times.join(" · "));
-        if (tooltip.length) timesElement.title = who.title;
-        tile.append(timesElement);
-      }
+      tile.append(who, ...renderTimes(who, connectionTimes(machine.connectedSince, machine.lastConnectedAt, machine.idleSeconds, ageSeconds)));
     }
 
     if (machine.tags && machine.tags.length) {

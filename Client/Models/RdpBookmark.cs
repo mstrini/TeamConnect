@@ -173,7 +173,7 @@ public sealed class RdpBookmark
     public string CoordinatorIdleDuration => CoordinatorIdleSeconds is { } seconds
         ? FormatDuration(TimeSpan.FromSeconds(Math.Max(0, seconds)))
         : "";
-    /// <summary>"Logged on: … / Last connected: …" for the session lines' tooltip, or null when nothing is known.</summary>
+    /// <summary>"Session: … (logged on …) / Last connected: …" for the session lines' tooltip, or null when nothing is known.</summary>
     [JsonIgnore]
     public string? CoordinatorSessionToolTip => CoordinatorSessions.Count > 1
         ? FormatSessions(CoordinatorSessions)
@@ -197,7 +197,7 @@ public sealed class RdpBookmark
     {
         var lines = new List<string>();
         if (loggedOnAt is { } logon)
-            lines.Add($"Logged on: {FormatPointInTime(logon)}");
+            lines.Add($"Session: {FormatDuration(DateTimeOffset.UtcNow - logon)} (logged on {logon.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture)})");
         if (lastConnectedAt is { } connect)
             lines.Add($"Last connected: {FormatPointInTime(connect)}");
         return lines.Count > 0 ? string.Join("\n", lines) : null;
