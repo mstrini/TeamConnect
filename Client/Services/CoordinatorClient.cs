@@ -59,9 +59,36 @@ public sealed class CoordinatorClient : IDisposable
         using var response = await _httpClient.DeleteAsync(endpoint, cancellationToken);
     }
 
+    /// <summary>
+    /// The Coordinator address as entered, made into the base address the API paths are resolved against:
+    /// "coordinator.example.com/teamconnect" → "https://coordinator.example.com/teamconnect/". Without the final '/'
+    /// the last path segment would be replaced ("…/api/v1/catalog" instead of "…/teamconnect/api/v1/catalog"). A pasted
+    /// status page or catalog address ("…/dashboard", "…/api/v1/catalog") is taken back to the Coordinator itself.
+    /// </summary>
+    public static string NormalizeBaseUrl(string? input)
+    {
+        var text = (input ?? "").Trim();
+        if (text.Length == 0) return "";
+        if (!text.Contains("://", StringComparison.Ordinal)) text = "https://" + text;
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri)) return text;
+
+        var path = uri.AbsolutePath.TrimEnd('/');
+        foreach (var suffix in new[] { "/api/v1/catalog", "/dashboard" })
+        {
+            if (path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                path = path[..^suffix.Length];
+                break;
+            }
+        }
+        var builder = new UriBuilder(uri) { Path = path + "/", Query = "", Fragment = "" };
+        if (uri.IsDefaultPort) builder.Port = -1;
+        return builder.Uri.AbsoluteUri;
+    }
+
     private static Uri CreateCoordinatorUri(string baseUrl)
     {
-        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var coordinatorUri)
+        if (!Uri.TryCreate(NormalizeBaseUrl(baseUrl), UriKind.Absolute, out var coordinatorUri)
             || (coordinatorUri.Scheme != Uri.UriSchemeHttps && !(coordinatorUri.IsLoopback && coordinatorUri.Scheme == Uri.UriSchemeHttp))
             || !string.IsNullOrEmpty(coordinatorUri.UserInfo))
             throw new InvalidOperationException("Enter an HTTPS coordinator URL. HTTP is allowed only for localhost during development.");

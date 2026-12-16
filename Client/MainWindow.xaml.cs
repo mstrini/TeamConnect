@@ -2617,7 +2617,7 @@ public partial class MainWindow : Window, IInterTabClient
             Title = "Connect to coordinator",
             Owner = this,
             Width = 560,
-            Height = 300,
+            SizeToContent = SizeToContent.Height,
             MinWidth = 500,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
@@ -2626,7 +2626,8 @@ public partial class MainWindow : Window, IInterTabClient
         };
         var layout = new Grid { Margin = new Thickness(24) };
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var heading = new StackPanel();
         heading.Children.Add(new TextBlock { Text = "Shared connection catalog", FontSize = 20, FontWeight = FontWeights.SemiBold });
@@ -2634,20 +2635,65 @@ public partial class MainWindow : Window, IInterTabClient
         layout.Children.Add(heading);
         var url = new WpfTextBox { Text = _coordinatorBaseUrl, Height = 40, VerticalContentAlignment = VerticalAlignment.Center };
         var urlField = CreateBookmarkField("Coordinator HTTPS URL", url);
+        urlField.Margin = new Thickness(0, 18, 0, 0);
         Grid.SetRow(urlField, 1);
         layout.Children.Add(urlField);
-        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
+        // The result of the test request made when Connect is clicked.
+        var result = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 10, 0, 0), Visibility = Visibility.Collapsed };
+        Grid.SetRow(result, 2);
+        layout.Children.Add(result);
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0) };
         buttons.Children.Add(new WpfButton { Content = "Cancel", MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true });
         var save = new WpfButton { Content = "Connect", MinWidth = 100, Background = (WpfBrush)FindResource("AccentBrush"), BorderBrush = (WpfBrush)FindResource("AccentBrush"), IsDefault = true };
         buttons.Children.Add(save);
-        Grid.SetRow(buttons, 2);
+        Grid.SetRow(buttons, 3);
         layout.Children.Add(buttons);
-        save.Click += (_, _) => { dialog.DialogResult = true; dialog.Close(); };
+
+        // Connect first tries the address and shows what went wrong; a second click saves it anyway (for a Coordinator
+        // that is not reachable from here right now). Changing the address starts over.
+        var failedUrl = (string?)null;
+        url.TextChanged += (_, _) =>
+        {
+            failedUrl = null;
+            save.Content = "Connect";
+            result.Visibility = Visibility.Collapsed;
+        };
+        save.Click += async (_, _) =>
+        {
+            var candidate = CoordinatorClient.NormalizeBaseUrl(url.Text);
+            if (candidate.Length == 0 || candidate == failedUrl)
+            {
+                dialog.DialogResult = true;
+                return;
+            }
+            save.IsEnabled = false;
+            url.IsEnabled = false;
+            result.Foreground = (WpfBrush)FindResource("MutedBrush");
+            result.Text = $"Checking {candidate} …";
+            result.Visibility = Visibility.Visible;
+            var problem = await TestCoordinatorAsync(candidate);
+            if (!dialog.IsVisible) return;
+            save.IsEnabled = true;
+            url.IsEnabled = true;
+            if (problem is null)
+            {
+                url.Text = candidate;
+                dialog.DialogResult = true;
+                return;
+            }
+            url.Text = candidate;
+            failedUrl = candidate;
+            result.Foreground = (WpfBrush)FindResource("StatusOfflineBrush");
+            result.Text = problem + "\nCheck the address, or click Save anyway to keep it.";
+            result.Visibility = Visibility.Visible;
+            save.Content = "Save anyway";
+            url.Focus();
+        };
         dialog.Content = layout;
         dialog.Loaded += (_, _) => url.Focus();
         if (dialog.ShowDialog() != true) return;
 
-        _coordinatorBaseUrl = url.Text.Trim();
+        _coordinatorBaseUrl = CoordinatorClient.NormalizeBaseUrl(url.Text);
         try
         {
             await _coordinatorSettingsStore.SaveAsync(new CoordinatorConnectionSettings { BaseUrl = _coordinatorBaseUrl });
@@ -2667,6 +2713,42 @@ public partial class MainWindow : Window, IInterTabClient
         }
         await RefreshCoordinatorCatalogAsync();
         _coordinatorRefreshTimer.Start();
+    }
+
+    /// <summary>Loads the catalog once from <paramref name="baseUrl"/>; null when that works, otherwise what went wrong.</summary>
+    private async Task<string?> TestCoordinatorAsync(string baseUrl)
+    {
+        try
+        {
+            var catalog = await _coordinatorClient.GetCatalogAsync(baseUrl);
+            return catalog.Folders is null ? "The address answered, but not like a TeamConnect Coordinator." : null;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return ex.Message;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is { } status)
+        {
+            return status == System.Net.HttpStatusCode.NotFound
+                ? "No TeamConnect Coordinator was found at this address (HTTP 404). Is the path right, e.g. https://server/teamconnect/?"
+                : $"The Coordinator answered with an error (HTTP {(int)status} {status}).";
+        }
+        catch (HttpRequestException ex)
+        {
+            return $"The Coordinator could not be reached: {ex.InnerException?.Message ?? ex.Message}";
+        }
+        catch (TaskCanceledException)
+        {
+            return "The Coordinator did not answer in time.";
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or NotSupportedException)
+        {
+            return "The address answered, but not like a TeamConnect Coordinator.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException)
+        {
+            return ex.Message;
+        }
     }
 
     private async Task RefreshCoordinatorCatalogAsync()
