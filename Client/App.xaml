@@ -12,6 +12,7 @@
         <SolidColorBrush x:Key="MutedBrush" Color="#9AA2B2" />
         <SolidColorBrush x:Key="ButtonBackgroundBrush" Color="#252A34" />
         <SolidColorBrush x:Key="ButtonHoverBrush" Color="#303746" />
+        <SolidColorBrush x:Key="ButtonHoverTintBrush" Color="#1AFFFFFF" />
         <SolidColorBrush x:Key="TextBoxBackgroundBrush" Color="#111318" />
         <SolidColorBrush x:Key="TextBoxBorderBrush" Color="#363D4A" />
         <SolidColorBrush x:Key="TabSelectedBrush" Color="#222630" />
@@ -63,11 +64,17 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
+                        <!-- Hover tints the button's own background instead of replacing it, so coloured buttons (Delete, Connect)
+                             keep their colour and their white text stays readable. -->
+                        <Grid>
+                            <Border Background="{TemplateBinding Background}" CornerRadius="7" />
+                            <Border x:Name="hoverTint" Background="{DynamicResource ButtonHoverTintBrush}" CornerRadius="7" Visibility="Collapsed" />
+                            <Border BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="border" Property="Background" Value="{DynamicResource ButtonHoverBrush}" /></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="hoverTint" Property="Visibility" Value="Visible" /></Trigger>
                             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

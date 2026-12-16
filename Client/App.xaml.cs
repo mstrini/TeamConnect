@@ -9,7 +9,7 @@ public partial class App : System.Windows.Application
     private static readonly IReadOnlyDictionary<string, string> DarkPalette = new Dictionary<string, string>
     {
         ["WindowBrush"] = "#111318", ["PanelBrush"] = "#191C23", ["PanelRaisedBrush"] = "#20242D", ["LineBrush"] = "#2B303B",
-        ["TextBrush"] = "#F3F4F6", ["MutedBrush"] = "#9AA2B2", ["ButtonBackgroundBrush"] = "#252A34", ["ButtonHoverBrush"] = "#303746",
+        ["TextBrush"] = "#F3F4F6", ["MutedBrush"] = "#9AA2B2", ["ButtonBackgroundBrush"] = "#252A34", ["ButtonHoverBrush"] = "#303746", ["ButtonHoverTintBrush"] = "#1AFFFFFF",
         ["TextBoxBackgroundBrush"] = "#111318", ["TextBoxBorderBrush"] = "#363D4A", ["TabSelectedBrush"] = "#222630", ["TabHoverBrush"] = "#252A34",
         ["ComboItemBrush"] = "#191C23", ["SelectionBrush"] = "#315EA8", ["HoverBorderBrush"] = "#7896C8", ["CheckBorderBrush"] = "#626C7E",
         ["TitleBarBrush"] = "#15171D", ["TreeHoverBrush"] = "#293247", ["FolderSelectionBrush"] = "#315EA8", ["InputPanelBrush"] = "#14171D",
@@ -25,7 +25,7 @@ public partial class App : System.Windows.Application
     private static readonly IReadOnlyDictionary<string, string> LightPalette = new Dictionary<string, string>
     {
         ["WindowBrush"] = "#F3F5F8", ["PanelBrush"] = "#FFFFFF", ["PanelRaisedBrush"] = "#F7F8FA", ["LineBrush"] = "#D9DEE7",
-        ["TextBrush"] = "#202633", ["MutedBrush"] = "#626D7D", ["ButtonBackgroundBrush"] = "#F0F2F6", ["ButtonHoverBrush"] = "#E4E9F1",
+        ["TextBrush"] = "#202633", ["MutedBrush"] = "#626D7D", ["ButtonBackgroundBrush"] = "#F0F2F6", ["ButtonHoverBrush"] = "#E4E9F1", ["ButtonHoverTintBrush"] = "#14000000",
         ["TextBoxBackgroundBrush"] = "#FFFFFF", ["TextBoxBorderBrush"] = "#C6CEDA", ["TabSelectedBrush"] = "#FFFFFF", ["TabHoverBrush"] = "#E8ECF2",
         ["ComboItemBrush"] = "#FFFFFF", ["SelectionBrush"] = "#DCE8FF", ["HoverBorderBrush"] = "#7798D0", ["CheckBorderBrush"] = "#8B96A6",
         ["TitleBarBrush"] = "#E8ECF2", ["TreeHoverBrush"] = "#E8EDF5", ["FolderSelectionBrush"] = "#DCE8FF", ["InputPanelBrush"] = "#F7F8FA",

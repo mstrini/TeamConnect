@@ -1520,6 +1520,7 @@ public partial class MainWindow : Window, IInterTabClient
         }
 
         _fullScreenRestoreBounds = null;
+        UpdateResizeBorder();
         UpdateSessionContentMargin();
     }
 
@@ -1606,6 +1607,7 @@ public partial class MainWindow : Window, IInterTabClient
         if (WindowState != WindowState.Minimized)
             _lastNonMinimizedState = WindowState;
         MaximizeButton.Content = WindowState == WindowState.Maximized ? "❐" : "□";
+        UpdateResizeBorder();
         if (WindowState != WindowState.Minimized)
             ResizeShownSession();
         if (_fullScreenSession is not null && _fullScreenOverlay is not null)
@@ -1641,6 +1643,15 @@ public partial class MainWindow : Window, IInterTabClient
             throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
         if (saved.IsMaximized)
             WindowState = WindowState.Maximized;
+    }
+
+    private void UpdateResizeBorder()
+    {
+        if (_fullScreenSession is not null) return;
+        // A maximized window cannot be resized, but WindowChrome still reports its resize border, so the topmost pixels
+        // of the screen were a dead edge instead of the title bar: the window could only be dragged a little lower.
+        if (System.Windows.Shell.WindowChrome.GetWindowChrome(this) is { } chrome)
+            chrome.ResizeBorderThickness = WindowState == WindowState.Maximized ? new Thickness(0) : new Thickness(8);
     }
 
     private void UpdateSessionContentMargin()
@@ -2740,6 +2751,12 @@ public partial class MainWindow : Window, IInterTabClient
     {
         RefreshFolderTree();
         UpdateBookmarkView();
+    }
+
+    private void ClearBookmarkSearch_Click(object sender, RoutedEventArgs e)
+    {
+        BookmarkSearch.Clear();
+        BookmarkSearch.Focus();
     }
 
     private RdpBookmark? GetBookmarkFromSender(object sender) =>

@@ -148,7 +148,7 @@ public sealed class RdpBookmark
     public string Label => string.IsNullOrWhiteSpace(Name) ? Host : Name;
     [JsonIgnore]
     public string CoordinatorStatusLabel => CoordinatorSessionUsage.Length > 0
-        ? $"{StatusLabel(CoordinatorDisplayStatus)} · {CoordinatorSessionUsage} sessions"
+        ? $"{StatusLabel(CoordinatorDisplayStatus)} · {CoordinatorSessionUsage}"
         : StatusLabel(CoordinatorDisplayStatus);
 
     private static string StatusLabel(string status) => status switch
@@ -159,10 +159,16 @@ public sealed class RdpBookmark
         "Offline" => "Offline",
         _ => "Status unknown"
     };
+    /// <summary>
+    /// The last (re)connect rather than the logon: a user who takes over a disconnected session keeps the old logon
+    /// time, so the session length says little. The logon time stays in the tooltip; older Agents report only that.
+    /// </summary>
     [JsonIgnore]
-    public string CoordinatorConnectedDuration => CoordinatorConnectedSince is { } since
-        ? FormatDuration(DateTimeOffset.UtcNow - since)
-        : "";
+    public string CoordinatorConnectionTimeDisplay => CoordinatorLastConnectedAt is { } connected
+        ? $"Last connected: {FormatDuration(DateTimeOffset.UtcNow - connected)} ago"
+        : CoordinatorConnectedSince is { } since
+            ? $"Session: {FormatDuration(DateTimeOffset.UtcNow - since)}"
+            : "";
     [JsonIgnore]
     public string CoordinatorIdleDuration => CoordinatorIdleSeconds is { } seconds
         ? FormatDuration(TimeSpan.FromSeconds(Math.Max(0, seconds)))
