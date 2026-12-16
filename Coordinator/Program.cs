@@ -64,10 +64,13 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
             Name = folder.Name,
             Machines = folder.Machines.Select(machine =>
             {
-                var state = ResolveMachineState(machine, heartbeatStore.GetLive(machine.Id, now));
+                var heartbeat = heartbeatStore.GetLive(machine.Id, now);
+                var state = ResolveMachineState(machine, heartbeat);
                 var reservation = Guid.TryParse(machine.Id, out var reservationMachineId) ? reservations.GetValueOrDefault(reservationMachineId) : null;
                 return new CoordinatorMachineResponse
                 {
+                    // Null without a connected Agent; "" for a connected Agent too old to report its version.
+                    AgentVersion = heartbeat is null ? null : heartbeat.AgentVersion ?? "",
                     Id = machine.Id,
                     Name = machine.Name,
                     Host = machine.Host,
@@ -95,7 +98,7 @@ app.MapGet("/api/v1/catalog", (ClaimsPrincipal user, IConfiguration configuratio
             }).ToList()
         })
         .ToList();
-    return Results.Ok(new CoordinatorCatalogResponse { Folders = visibleFolders });
+    return Results.Ok(new CoordinatorCatalogResponse { Folders = visibleFolders, CoordinatorVersion = CoordinatorCatalogResponse.CurrentVersion });
 }).RequireAuthorization();
 app.MapPut("/api/v1/folders/{folderId}/machines/{machineId:guid}/reservation",
     async (string folderId, Guid machineId, CoordinatorReservationUpdateRequest request, ClaimsPrincipal user, IConfiguration configuration,
@@ -310,7 +313,13 @@ public sealed class CoordinatorMachineConfiguration
 
 public sealed class CoordinatorCatalogResponse
 {
+    /// <summary>The Coordinator's release version (e.g. 0.0.28), without the commit that .NET appends after '+'.</summary>
+    public static readonly string CurrentVersion =
+        (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(CoordinatorCatalogResponse).Assembly)?.InformationalVersion ?? "").Split('+')[0];
+
     public List<CoordinatorFolderResponse> Folders { get; set; } = [];
+    /// <summary>Lets the status page mark Agents that are older than the Coordinator.</summary>
+    public string CoordinatorVersion { get; set; } = "";
 }
 
 public sealed class CoordinatorFolderResponse
@@ -349,6 +358,8 @@ public sealed class CoordinatorMachineResponse
     /// <summary>Windows account (DOMAIN\user) that last changed the reservation message; empty for older entries.</summary>
     public string ReservationUpdatedBy { get; set; } = "";
     public DateTimeOffset? ReservationUpdatedAt { get; set; }
+    /// <summary>The connected Agent's version; "" when it is too old to report one, null without a connected Agent.</summary>
+    public string? AgentVersion { get; set; }
 }
 
 public sealed class CoordinatorReservationUpdateRequest

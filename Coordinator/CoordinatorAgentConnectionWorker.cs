@@ -9,7 +9,7 @@ using System.Threading.Channels;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Primitives;
 
-public sealed class CoordinatorAgentConnectionWorker(
+public sealed partial class CoordinatorAgentConnectionWorker(
     IConfiguration configuration,
     CoordinatorAgentHeartbeatStore heartbeatStore,
     CoordinatorAgentLinkRegistry linkRegistry,
@@ -245,11 +245,17 @@ public sealed class CoordinatorAgentConnectionWorker(
                 || !IsValidHeartbeat(heartbeat))
                 throw new InvalidDataException($"Agent '{machine.Id}' sent an invalid or mismatched heartbeat.");
 
+            // Only informative: an unexpected value is dropped rather than rejecting the heartbeat.
+            if (heartbeat.AgentVersion is { } version && !AgentVersionPattern().IsMatch(version))
+                heartbeat.AgentVersion = null;
             heartbeatStore.Update(heartbeat, DateTimeOffset.UtcNow);
             link.OnHeartbeat(heartbeat);
             logger.LogDebug("Heartbeat received from agent {MachineId}; status {Status}.", machine.Id, heartbeat.Status);
         }
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\d{1,9}(\.\d{1,9}){1,3}(-[0-9A-Za-z.]{1,40})?$")]
+    private static partial System.Text.RegularExpressions.Regex AgentVersionPattern();
 
     private static bool IsValidHeartbeat(CoordinatorAgentHeartbeat heartbeat)
     {

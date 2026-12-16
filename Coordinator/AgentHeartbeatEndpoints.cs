@@ -15,6 +15,8 @@ public sealed class CoordinatorAgentHeartbeat
     public List<CoordinatorSessionEntry>? Sessions { get; set; }
     /// <summary>How many remote sessions Windows allows at once (1 on Windows 10/11, 2 on a Server); null if unlimited or unknown.</summary>
     public int? MaxSessions { get; set; }
+    /// <summary>The Agent's release version (e.g. 0.0.28); null from older Agents or when not a plain version.</summary>
+    public string? AgentVersion { get; set; }
     /// <summary>Set by the Agent when the heartbeat answers a status request from the Coordinator.</summary>
     public long? RequestId { get; set; }
 }

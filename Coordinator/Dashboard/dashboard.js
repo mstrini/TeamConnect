@@ -283,14 +283,65 @@
       tile.append(tags);
     }
     tile.append(renderNote(machine, folder));
+    // At the bottom of the tile, so the buttons of a row line up.
+    const foot = element("div", "tile-foot");
     if (guidPattern.test(machine.id || "")) {
       // Handled by the TeamConnect client (teamconnect://), which opens the desktop it knows by this id.
       const open = element("a", "open", "Open in TeamConnect");
       open.href = `teamconnect://connect/${machine.id}`;
       open.title = "Connect with the TeamConnect client on this computer";
-      tile.append(open);
+      foot.append(open);
     }
+    const version = renderAgentVersion(machine);
+    if (version) foot.append(version);
+    if (foot.childElementCount) tile.append(foot);
     return tile;
+  }
+
+  // "1.2.3-preview.1" → [1, 2, 3]; the pre-release part is not compared.
+  function versionParts(version) {
+    return String(version || "").split("-")[0].split(".").map((part) => parseInt(part, 10) || 0);
+  }
+
+  function compareVersions(a, b) {
+    const left = versionParts(a), right = versionParts(b);
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      const difference = (left[i] || 0) - (right[i] || 0);
+      if (difference) return difference;
+    }
+    return 0;
+  }
+
+  // A connected Agent older than the Coordinator; "" is a connected Agent too old to report its version.
+  function isOutdatedAgent(machine) {
+    const version = machine.agentVersion;
+    if (version === null || version === undefined || !catalog.coordinatorVersion) return false;
+    return version === "" || compareVersions(version, catalog.coordinatorVersion) < 0;
+  }
+
+  // Small and muted; only an outdated Agent is marked. Nothing without a connected Agent.
+  function renderAgentVersion(machine) {
+    const version = machine.agentVersion;
+    if (version === null || version === undefined) return null;
+    const outdated = isOutdatedAgent(machine);
+    const label = element("span", outdated ? "agent-version outdated" : "agent-version", version ? `Agent ${version}` : "Agent outdated");
+    label.title = outdated
+      ? `This Agent is older than the Coordinator (${catalog.coordinatorVersion}). Update it with Update-AgentService.ps1.`
+      : "Version of the TeamConnect Agent on this desktop";
+    return label;
+  }
+
+  // In the footer: "Coordinator 0.0.28 · 2 Agents outdated" (independent of the filter).
+  function renderVersions(machines) {
+    const versionElement = $("versions");
+    if (!catalog.coordinatorVersion) { versionElement.textContent = ""; return; }
+    const outdated = machines.filter(isOutdatedAgent).length;
+    versionElement.replaceChildren(document.createTextNode(`Coordinator ${catalog.coordinatorVersion}`));
+    if (outdated) {
+      const warning = element("span", "agent-version outdated", ` · ${outdated} ${outdated === 1 ? "Agent" : "Agents"} outdated`);
+      warning.title = "Agents older than the Coordinator; their tiles are marked. Update them with Update-AgentService.ps1.";
+      versionElement.append(warning);
+    }
   }
 
   function render() {
@@ -312,7 +363,9 @@
       });
     });
     const groupList = [...groups.values()];
-    renderSummary(groupList.flatMap((group) => group.entries.map((entry) => entry.machine)));
+    const allMachines = groupList.flatMap((group) => group.entries.map((entry) => entry.machine));
+    renderSummary(allMachines);
+    renderVersions(allMachines);
     const ageSeconds = (Date.now() - loadedAt) / 1000;
     foldersElement.replaceChildren();
     let shown = 0;

@@ -117,6 +117,7 @@ public sealed class AgentStatusServer(
                     IdleSeconds = status.IdleSeconds,
                     Sessions = status.Sessions,
                     MaxSessions = status.MaxSessions,
+                    AgentVersion = AgentVersion,
                     RequestId = requestId
                 }, cancellationToken);
 
@@ -333,6 +334,11 @@ public sealed class AgentStatusServer(
             .SelectMany(extension => extension.EnumerateDnsNames())
             .Any(dnsName => string.Equals(NormalizeDnsName(dnsName), expectedDnsName, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>The release version (e.g. 0.0.28), without the commit that .NET appends after '+'.</summary>
+    private static readonly string AgentVersion =
+        (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(AgentStatusServer).Assembly)
+            ?.InformationalVersion ?? "").Split('+')[0];
+
     private static string NormalizeDnsName(string dnsName) => dnsName.TrimEnd('.');
 
     private static string NormalizeFingerprint(string? fingerprint) =>
@@ -352,6 +358,8 @@ public sealed class CoordinatorAgentHeartbeat
     public List<RdpSessionEntry> Sessions { get; set; } = [];
     /// <summary>How many remote sessions Windows allows at once (1 on Windows 10/11, 2 on a Server); null if unlimited.</summary>
     public int? MaxSessions { get; set; }
+    /// <summary>The Agent's release version, so the Coordinator can show outdated Agents.</summary>
+    public string AgentVersion { get; set; } = "";
     public long? RequestId { get; set; }
 }
 

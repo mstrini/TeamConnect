@@ -70,8 +70,12 @@ button:hover { border-color: var(--accent); }
 .name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
 .host { color: var(--muted); font-size: 12.5px; margin-top: -4px; overflow-wrap: anywhere; }
 /* At the bottom of the tile, so the buttons of a row line up. */
+.tile-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.agent-version { margin-left: auto; color: var(--muted); font-size: 11px; opacity: 0.75; }
+.agent-version.outdated { color: var(--busy); opacity: 1; font-weight: 600; }
+footer .agent-version { margin-left: 0; font-size: inherit; }
 .open {
-  margin-top: auto; align-self: flex-start; font-size: 12.5px; font-weight: 600; text-decoration: none;
+  font-size: 12.5px; font-weight: 600; text-decoration: none;
   color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   border-radius: 7px; padding: 3px 11px;
 }

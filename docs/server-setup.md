@@ -150,7 +150,7 @@ The installer also copies `Update-AgentService.ps1` into the installation direct
 & "$env:ProgramFiles\TeamConnect\CoordinatorAgent\Update-AgentService.ps1"
 ```
 
-The script downloads `TeamConnect-Agent-win-x64.zip` from the latest GitHub release and checks its SHA-256 digest. It then stops the service, replaces the binaries in the installation directory and starts the service again. If the service does not keep running, the script restores the previous version, which it keeps in `CoordinatorAgent.previous`. The configuration and logs in `%ProgramData%\TeamConnect\Agent` are not changed. The script does nothing when the installed version is already the newest one.
+The script downloads `TeamConnect-Agent-win-x64.zip` from the latest GitHub release and checks its SHA-256 digest. It then stops the service, replaces the binaries in the installation directory and starts the service again. If the service does not keep running, the script restores the previous version, which it keeps in `CoordinatorAgent.previous`. The configuration and logs in `%ProgramData%\TeamConnect\Agent` are not changed. To find Agents that need an update, look at the status page: each tile with a connected Agent shows its version at the bottom right, in orange when it is older than the Coordinator, and the footer counts the outdated Agents. The script does nothing when the installed version is already the newest one.
 
 - `-Prerelease` also considers pre-releases.
 - `-PackagePath 'C:\Install\TeamConnect-Agent-win-x64.zip'` installs a package you have already downloaded, for hosts without internet access.
