@@ -230,7 +230,7 @@
     const head = element("div", "tile-head");
     const pill = element("span", "pill");
     const usage = sessionUsage(machine);
-    pill.append(element("span", "dot"), document.createTextNode(usage ? `${statusLabels[status]} · ${usage}` : statusLabels[status]));
+    pill.textContent = usage ? `${statusLabels[status]} · ${usage}` : statusLabels[status];
     if (usage) pill.title = `${usage.replace("/", " of ")} remote sessions in use`;
     const actions = element("div", "head-actions");
     if (machine.description) {
