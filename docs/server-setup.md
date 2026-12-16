@@ -49,6 +49,21 @@ Restrict TCP 8467 at network firewalls to the Coordinator's fixed address(es). T
 5. The API writes structured logs to `logs` beside the published executable by default. Create that directory and grant the IIS application-pool identity Modify permission before starting the site, or set `FileLogging:Directory` in `coordinator.json` to a dedicated log directory and grant permission there. Logs include HTTP request summaries and Coordinator/Agent connection events; rotation retains at most 10 files of up to 10 MB each. Protect the logs as operational data.
 6. Keep the Coordinator server's HTTPS certificate for client-to-IIS access separate from the mTLS Agent certificates described below.
 
+### Updating the Coordinator
+
+The Coordinator package contains `Update-Coordinator.ps1`. To update to the newest release, run it in an elevated PowerShell session on the Coordinator server:
+
+```powershell
+& 'C:\inetpub\TeamConnect\Update-Coordinator.ps1' -AppPoolName TeamConnect -TargetDirectory 'C:\inetpub\TeamConnect'
+```
+
+Without `-AppPoolName` or `-TargetDirectory`, the script asks for them. It lists the application pools and suggests the directory IIS uses for the chosen pool. It downloads `TeamConnect-Coordinator-win-x64.zip` from the latest GitHub release, checks its SHA-256 digest, stops the application pool, replaces the files and starts the pool again. The script does nothing when the installed version is already the newest one.
+
+- **Kept:** `coordinator.json`, the `logs` directory with the reservation notes, and any other file that is not in the package. An existing `web.config` is kept too. If it differs from the one in the package, the new one is saved as `web.config.new` for comparison; `-ReplaceWebConfig` replaces it.
+- **Rollback:** the previous version is copied to `<directory>.previous`. After the update the script calls `/health`, using the site's IIS bindings or `-HealthUrl`. If the Coordinator answers with a server error, such as a failed start, the script restores the previous version. If `/health` cannot be reached at all, it only warns.
+- **Other options:** `-PackagePath 'C:\Install\TeamConnect-Coordinator-win-x64.zip'` installs a package you have already downloaded, for servers without internet access. `-Prerelease` also considers pre-releases, `-Force` reinstalls the same version.
+- **First installation:** pointed at an empty directory, the script installs the Coordinator there and creates `logs` with Modify permission for the pool identity. Steps 3 and 4 above, `coordinator.json` and its permissions, are still yours to do.
+
 If the Coordinator log reports `RevocationStatusUnknown` while the certificate fingerprint matches, allow the Coordinator server to reach the issuing CA's CRL/OCSP distribution endpoints over the network. Keep online revocation checking enabled; do not work around the error by disabling certificate validation.
 
 ## 2. Create preview mTLS certificates

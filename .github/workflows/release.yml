@@ -68,9 +68,11 @@ jobs:
       - name: Publish coordinator API
         run: dotnet publish Coordinator/TeamConnect.Coordinator.Api.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=${{ env.APP_VERSION }} -o artifacts/Coordinator
 
-      - name: Include coordinator configuration template
+      - name: Include coordinator configuration template and update script
         shell: pwsh
-        run: Copy-Item Coordinator/coordinator.example.json artifacts/Coordinator/coordinator.example.json
+        run: |
+          Copy-Item Coordinator/coordinator.example.json artifacts/Coordinator/coordinator.example.json
+          Copy-Item Coordinator/Update-Coordinator.ps1 artifacts/Coordinator/Update-Coordinator.ps1
 
       - name: Include installation guide and certificate tool
         shell: pwsh
