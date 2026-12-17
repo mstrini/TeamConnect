@@ -55,6 +55,20 @@ internal static class NativeWindowMethods
     [DllImport("user32.dll")]
     internal static extern bool ReleaseCapture();
 
+    [DllImport("user32.dll")]
+    internal static extern IntPtr GetFocus();
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool IsChild(IntPtr parent, IntPtr window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool IsWindowVisible(IntPtr window);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint serverProcessId);
 

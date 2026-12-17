@@ -90,6 +90,10 @@ public partial class MainWindow : Window, IInterTabClient
         SessionsTabs.InterTabController.InterTabClient = this;
         ((INotifyCollectionChanged)SessionsTabs.Items).CollectionChanged += SessionsTabs_ItemsChanged;
         SessionsTabs.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(TitleBar_MouseLeftButtonDown), true);
+        AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(Window_GotKeyboardFocus), true);
+        // A click into the page is no focus change for WPF when its element already counted as focused.
+        AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => ReclaimKeyboardFromHiddenSessions()), true);
+        Activated += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, ReclaimKeyboardFromHiddenSessions);
         _bookmarkView = CollectionViewSource.GetDefaultView(_visibleBookmarks);
         _bookmarkView.Filter = BookmarkMatchesFilter;
         _bookmarkView.SortDescriptions.Add(new SortDescription(nameof(RdpBookmark.Label), ListSortDirection.Ascending));
@@ -1260,8 +1264,50 @@ public partial class MainWindow : Window, IInterTabClient
             UpdateSessionContentMargin();
             if (SessionsTabs.SelectedItem is TabItem { Tag: SessionTab tab })
                 Dispatcher.BeginInvoke(DispatcherPriority.Input, () => FocusSessionContent(tab));
+            else
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, ReclaimKeyboardFromHiddenSessions);
             ResizeShownSession();
         }
+    }
+
+    /// <summary>
+    /// A remote desktop keeps the Windows keyboard focus in its own input window, also once its tab is hidden: WPF then
+    /// shows another element as focused (the search box, for example) while the keys still go to the remote session.
+    /// When no session is on screen, the focus is taken back to this window; if no visible element has the WPF focus,
+    /// the bookmark search gets it.
+    /// </summary>
+    private void ReclaimKeyboardFromHiddenSessions()
+    {
+        if (_fullScreenSession is not null || SessionsTabs.SelectedItem is TabItem { Tag: SessionTab }) return;
+        if (!MoveWindowsFocusToWindow()) return;
+        if (Keyboard.FocusedElement is not UIElement { IsVisible: true } && ConnectionsTab.IsSelected)
+            BookmarkSearch.Focus();
+    }
+
+    /// <summary>
+    /// When a WPF element of this window gets the keyboard focus, the Windows focus must be on this window too, not in
+    /// a hosted window (a remote desktop or terminal) that still had it: WPF does not take it back from its own child
+    /// windows by itself.
+    /// </summary>
+    private void Window_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (e.NewFocus is HwndHost) return;
+        MoveWindowsFocusToWindow();
+    }
+
+    /// <summary>Moves the Windows keyboard focus from a child window (a hosted control) to this window; false if it was not in one.</summary>
+    private bool MoveWindowsFocusToWindow()
+    {
+        var window = new WindowInteropHelper(this).Handle;
+        var focus = NativeWindowMethods.GetFocus();
+        if (window == IntPtr.Zero || focus == IntPtr.Zero || focus == window)
+            return false;
+        // A session in a tab that is not shown is parked by WPF in a hidden window of its own, so a hidden focus
+        // window counts as well as a child of this one.
+        if (!NativeWindowMethods.IsChild(window, focus) && NativeWindowMethods.IsWindowVisible(focus))
+            return false;
+        NativeWindowMethods.SetFocus(window);
+        return true;
     }
 
     /// <summary>A session is on screen while its tab is selected (or it is in full screen) and the window is not minimized.</summary>
