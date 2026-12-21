@@ -184,33 +184,37 @@ public sealed class RdpBookmark
             return text.Length > 0 ? char.ToUpperInvariant(text[0]) + text[1..] : "";
         }
     }
-    /// <summary>"Session: … (logged on …) / Last connected: …" for the session lines' tooltip, or null when nothing is known.</summary>
+    /// <summary>"Session: … (logged on …) / Last connected: … / Idle since: …" for the session lines' tooltip, or null when nothing is known.</summary>
     [JsonIgnore]
     public string? CoordinatorSessionToolTip => CoordinatorSessions.Count > 1
         ? FormatSessions(CoordinatorSessions)
-        : FormatSessionTimes(CoordinatorConnectedSince, CoordinatorLastConnectedAt);
+        : FormatSessionTimes(CoordinatorConnectedSince, CoordinatorLastConnectedAt, CoordinatorIdleSeconds);
 
-    /// <summary>One block per session: user, where from, state, then its idle and logon times.</summary>
+    /// <summary>One block per session: user, where from, state, then its logon, connect and idle times.</summary>
     public static string FormatSessions(IEnumerable<Services.CoordinatorSession> sessions) => string.Join("\n\n", sessions.Select(session =>
     {
         var where = session.Kind == "Console" ? "at the console" : session.ClientName.Length > 0 ? $"from {session.ClientName}" : "";
         var state = session.State == "Disconnected" ? "disconnected" : "";
         var details = string.Join(", ", new[] { where, state }.Where(part => part.Length > 0));
         var lines = new List<string> { details.Length > 0 ? $"{session.User} · {details}" : session.User };
-        if (session.IdleSeconds is { } idle)
-            lines.Add($"Idle: {FormatDuration(TimeSpan.FromSeconds(Math.Max(0, idle)))}");
-        if (FormatSessionTimes(session.LoggedOnAt, session.LastConnectedAt) is { } times)
+        if (FormatSessionTimes(session.LoggedOnAt, session.LastConnectedAt, session.IdleSeconds) is { } times)
             lines.Add(times);
         return string.Join("\n", lines);
     }));
 
-    public static string? FormatSessionTimes(DateTimeOffset? loggedOnAt, DateTimeOffset? lastConnectedAt)
+    public static string? FormatSessionTimes(DateTimeOffset? loggedOnAt, DateTimeOffset? lastConnectedAt, long? idleSeconds)
     {
         var lines = new List<string>();
         if (loggedOnAt is { } logon)
             lines.Add($"Session: {FormatDuration(DateTimeOffset.UtcNow - logon)} (logged on {logon.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture)})");
         if (lastConnectedAt is { } connect)
             lines.Add($"Last connected: {FormatPointInTime(connect)}");
+        // When the user last did something: sometimes the time matters, sometimes how long ago.
+        if (idleSeconds is { } idle)
+        {
+            var idleFor = TimeSpan.FromSeconds(Math.Max(0, idle));
+            lines.Add($"Idle since: {(DateTimeOffset.UtcNow - idleFor).ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture)} ({FormatDuration(idleFor)})");
+        }
         return lines.Count > 0 ? string.Join("\n", lines) : null;
     }
 

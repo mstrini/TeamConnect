@@ -75,6 +75,10 @@
     const tooltip = [];
     if (!Number.isNaN(since)) tooltip.push(`Session: ${formatDuration((Date.now() - since) / 1000)} (logged on ${formatAt(since)})`);
     if (!Number.isNaN(lastConnected)) tooltip.push(`Last connected: ${formatPointInTime(lastConnected)}`);
+    if (typeof idleSeconds === "number") {
+      const idle = Math.max(0, idleSeconds) + ageSeconds;
+      tooltip.push(`Idle since: ${formatAt(Date.now() - idle * 1000)} (${formatDuration(idle)})`);
+    }
     const text = shown.join(" · ");
     return { text: text.charAt(0).toUpperCase() + text.slice(1), tooltip: tooltip.join("\n") };
   }
