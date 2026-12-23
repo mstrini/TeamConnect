@@ -187,7 +187,26 @@ internal sealed class SshTerminalView : Grid, IDisposable
             case "fullscreen":
                 FullScreenRequested?.Invoke();
                 break;
+            case "openLink":
+                OpenLink(message.TryGetProperty("url", out var url) ? url.GetString() : null);
+                break;
         }
+    }
+
+    /// <summary>
+    /// Opens a link from the terminal in the default browser. Only web addresses: the text comes from the remote
+    /// server, so file:, ms-settings: or other protocol handlers are never started.
+    /// </summary>
+    private static void OpenLink(string? url)
+    {
+        if (url is null || url.Length > 8192 || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("http" or "https"))
+            return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
 
     private void ReadSize(JsonElement message)
