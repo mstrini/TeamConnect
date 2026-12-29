@@ -44,7 +44,8 @@ public partial class MainWindow : Window, IInterTabClient
     private readonly ObservableCollection<RdpBookmark> _visibleBookmarks = [];
     private readonly ObservableCollection<string> _folders = [];
     private readonly List<CoordinatorFolder> _coordinatorFolders = [];
-    private string _selectedBookmarkFolder = AllFolders;
+    // Opens on Favorites; RefreshFolderTree falls back to "All folders" when there is no such folder.
+    private string _selectedBookmarkFolder = DefaultFolder;
     private System.Windows.Point _bookmarkDragStart;
     private RdpBookmark? _draggedBookmark;
     private readonly Dictionary<SessionTab, TabItem> _sessionItems = [];
@@ -3198,7 +3199,8 @@ public partial class MainWindow : Window, IInterTabClient
         BookmarkFolders.Items.Add(allFoldersItem);
 
         var localBookmarks = matchingBookmarks.Where(bookmark => !bookmark.IsCoordinatorManaged).ToList();
-        foreach (var folder in _folders.OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
+        // Favorites always comes right after "All folders"; the other folders follow by name.
+        foreach (var folder in _folders.OrderBy(name => IsDefaultFolder(name) ? 0 : 1).ThenBy(name => name, StringComparer.OrdinalIgnoreCase))
         {
             var count = localBookmarks.Count(bookmark => string.Equals(bookmark.Folder, folder, StringComparison.OrdinalIgnoreCase));
             if (query.Length > 0 && count == 0)
@@ -3252,7 +3254,7 @@ public partial class MainWindow : Window, IInterTabClient
 
         var icon = new TextBlock
         {
-            Text = tag == AllFolders ? "▦" : isCoordinatorFolder ? "◈" : "▰",
+            Text = tag == AllFolders ? "▦" : isCoordinatorFolder ? "◈" : IsDefaultFolder(tag) ? "★" : "▰",
             FontSize = 17,
             Margin = new Thickness(0, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Center
