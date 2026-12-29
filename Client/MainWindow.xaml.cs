@@ -44,6 +44,16 @@ public partial class MainWindow : Window, IInterTabClient
     private readonly ObservableCollection<RdpBookmark> _visibleBookmarks = [];
     private readonly ObservableCollection<string> _folders = [];
     private readonly List<CoordinatorFolder> _coordinatorFolders = [];
+    // The bookmark whose connection the connect form shows; null while the form holds a manual connection.
+    // The selected tile is always this bookmark (or none, when it is not shown in the current folder or search).
+    private RdpBookmark? _formBookmark;
+    // Set while code fills the form, so that only the user's own typing turns a bookmark into a manual connection.
+    private bool _fillingConnectForm;
+    // Set while the tile selection is changed by code (the list is rebuilt, a tile is hidden): the form stays as it is.
+    private bool _settingTileSelection;
+    private bool _manualOptionsOpen;
+    // Settings of a manual connection that the form does not show, taken over from the bookmark it started from.
+    private RdpBookmark _manualSettings = new();
     // Opens on Favorites; RefreshFolderTree falls back to "All folders" when there is no such folder.
     private string _selectedBookmarkFolder = DefaultFolder;
     private System.Windows.Point _bookmarkDragStart;
@@ -89,6 +99,7 @@ public partial class MainWindow : Window, IInterTabClient
         if (isDetachedWindow)
             SessionsTabs.Items.Remove(ConnectionsTab);
         SessionsTabs.InterTabController.InterTabClient = this;
+        UpdateConnectSource();
         ((INotifyCollectionChanged)SessionsTabs.Items).CollectionChanged += SessionsTabs_ItemsChanged;
         SessionsTabs.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(TitleBar_MouseLeftButtonDown), true);
         AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(Window_GotKeyboardFocus), true);
@@ -798,9 +809,20 @@ public partial class MainWindow : Window, IInterTabClient
             SessionsTabs.FixedHeaderCount = 1;
         }
 
-        HostBox.Clear();
-        UsernameBox.Clear();
+        SwitchToManual();
+        _fillingConnectForm = true;
+        try
+        {
+            HostBox.Clear();
+            UsernameBox.Clear();
+            FillManualOptions(new RdpBookmark());
+        }
+        finally
+        {
+            _fillingConnectForm = false;
+        }
         PasswordBox.Clear();
+        UpdateConnectSource();
         StatusText.Text = "Ready · enter a computer or choose a saved connection";
         SessionsTabs.SelectedItem = ConnectionsTab;
         HostBox.Focus();
@@ -827,13 +849,12 @@ public partial class MainWindow : Window, IInterTabClient
             return;
         }
 
-        var selectedBookmark = BookmarkTiles.SelectedItem as RdpBookmark;
-        var matchesBookmark = selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase);
+        // The form shows either a bookmark (its settings are used) or a manual connection (the options below the form).
+        var bookmark = _formBookmark;
+        var source = bookmark ?? ReadManualConnection();
+        if (source is null) return;
         // Several terminals to the same host are normal; only remote desktops are checked for an open tab.
-        var existingTab = matchesBookmark && selectedBookmark!.IsSsh ? null : FindOpenSession(host,
-            matchesBookmark ? selectedBookmark!.Port : 3389,
-            matchesBookmark ? selectedBookmark!.GatewayHost : "",
-            matchesBookmark ? selectedBookmark!.SshJumpHost : "");
+        var existingTab = source.IsSsh ? null : FindOpenSession(host, source.Port, source.GatewayHost, source.SshJumpHost);
         if (existingTab is not null)
         {
             switch (AskExistingSessionAction(existingTab))
@@ -845,37 +866,302 @@ public partial class MainWindow : Window, IInterTabClient
                     return;
             }
         }
-        if (selectedBookmark is { IsCoordinatorManaged: true }
-            && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase)
-            && !await ConfirmCoordinatorConnectionAsync(selectedBookmark))
+        if (bookmark is { IsCoordinatorManaged: true } && !await ConfirmCoordinatorConnectionAsync(bookmark))
             return;
-        var port =selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase)
-            ? selectedBookmark.Port
-            : 3389;
-        var title = selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase)
-            ? selectedBookmark.Label
-            : host;
-        var username = UsernameBox.Text.Trim();
         var password = PasswordBox.Password;
-        var tab = AddSession(title, port, matchesBookmark ? selectedBookmark!.Protocol : RdpBookmark.RdpProtocol);
+        var tab = AddSession(bookmark?.Label ?? host, source.Port, source.Protocol);
         tab.Host = host;
-        tab.Username = username;
-        if (selectedBookmark is not null && string.Equals(selectedBookmark.Host, host, StringComparison.OrdinalIgnoreCase))
-        {
-            tab.GatewayHost = selectedBookmark.GatewayHost;
-            tab.GatewayUsageMethod = selectedBookmark.GatewayUsageMethod;
-            tab.RedirectClipboard = selectedBookmark.RedirectClipboard;
-            tab.KeyboardHookMode = selectedBookmark.KeyboardHookMode;
-            tab.KeepSessionActive = selectedBookmark.KeepSessionActive && !selectedBookmark.IsSsh;
-            tab.PasswordFromKeePassXc = selectedBookmark.PasswordFromKeePassXc && !selectedBookmark.IsSsh;
-            tab.SshJumpHost = selectedBookmark.SshJumpHost;
-            tab.Protocol = selectedBookmark.Protocol;
-            UpdateKeepAliveIcon(tab);
-        }
+        tab.Username = UsernameBox.Text.Trim();
+        tab.GatewayHost = source.GatewayHost;
+        tab.GatewayUsageMethod = source.GatewayUsageMethod;
+        tab.RedirectClipboard = source.RedirectClipboard;
+        tab.KeyboardHookMode = source.KeyboardHookMode;
+        tab.KeepSessionActive = source.KeepSessionActive && !source.IsSsh;
+        tab.PasswordFromKeePassXc = source.PasswordFromKeePassXc && !source.IsSsh;
+        tab.SshJumpHost = source.SshJumpHost;
+        tab.Protocol = RdpBookmark.NormalizeProtocol(source.Protocol);
+        UpdateKeepAliveIcon(tab);
         await StartSessionAsync(tab, password);
         // Shared desktops are already in the list; a local copy would not follow the coordinator's changes.
-        if (!(matchesBookmark && selectedBookmark!.IsCoordinatorManaged))
+        if (bookmark is not { IsCoordinatorManaged: true })
             await SaveBookmarkForConnectionAsync(tab);
+    }
+
+    /// <summary>
+    /// The manual connection the form holds, as a bookmark that is not saved; null (and a message) when an option is not valid.
+    /// </summary>
+    private RdpBookmark? ReadManualConnection()
+    {
+        var host = HostBox.Text.Trim();
+        var ssh = IsManualSsh();
+        if (!int.TryParse(ManualPortBox.Text.Trim(), out var port) || port is < 1 or > 65535)
+        {
+            ShowManualOptionError(ManualPortBox, "Enter a valid port from 1 to 65535 in the connection options.");
+            return null;
+        }
+        var jumpHost = ManualJumpHostBox.Text.Trim();
+        if (jumpHost.Length > 0 && SshTunnel.ValidateDestination(jumpHost) is { } jumpHostError)
+        {
+            ShowManualOptionError(ManualJumpHostBox, $"SSH jump host: {jumpHostError}");
+            return null;
+        }
+        if (ssh && host.Length > 0
+            && SshTerminalView.Validate(new SshTerminalOptions(host, port, UsernameBox.Text.Trim(), jumpHost)) is { } sshError)
+        {
+            ShowManualOptionError(HostBox, sshError);
+            return null;
+        }
+        return new RdpBookmark
+        {
+            Host = host,
+            Username = UsernameBox.Text.Trim(),
+            Port = port,
+            Protocol = ssh ? RdpBookmark.SshProtocol : RdpBookmark.RdpProtocol,
+            SshJumpHost = jumpHost,
+            // With an SSH jump host the RD Gateway is not used (see StartSessionAsync); SSH has none.
+            GatewayHost = ssh ? "" : ManualGatewayBox.Text.Trim(),
+            GatewayUsageMethod = _manualSettings.GatewayUsageMethod,
+            RedirectClipboard = ManualClipboardBox.IsChecked == true,
+            KeyboardHookMode = _manualSettings.KeyboardHookMode,
+            KeepSessionActive = _manualSettings.KeepSessionActive,
+            PasswordFromKeePassXc = _manualSettings.PasswordFromKeePassXc,
+            Folder = DefaultFolderForNewBookmark()
+        };
+    }
+
+    private void ShowManualOptionError(UIElement field, string message)
+    {
+        StatusText.Text = message;
+        if (!ReferenceEquals(field, HostBox) && !_manualOptionsOpen)
+        {
+            _manualOptionsOpen = true;
+            UpdateConnectSource();
+        }
+        field.Focus();
+    }
+
+    private bool IsManualSsh() => (ManualProtocolBox.SelectedItem as ComboBoxItem)?.Tag as string == RdpBookmark.SshProtocol;
+
+    /// <summary>The selected own folder, otherwise Favorites: where a new bookmark goes.</summary>
+    private string DefaultFolderForNewBookmark() =>
+        !string.IsNullOrWhiteSpace(_selectedBookmarkFolder)
+        && _selectedBookmarkFolder != AllFolders
+        && !_selectedBookmarkFolder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase)
+            ? _selectedBookmarkFolder
+            : DefaultFolder;
+
+    private static bool IsSameBookmark(RdpBookmark left, RdpBookmark right) =>
+        left.Id == right.Id && left.IsCoordinatorManaged == right.IsCoordinatorManaged;
+
+    /// <summary>The bookmark as it is now in the lists (shared desktops are new objects after each coordinator refresh); null when it is gone.</summary>
+    private RdpBookmark? FindCurrentBookmark(RdpBookmark bookmark) =>
+        (bookmark.IsCoordinatorManaged ? _coordinatorBookmarks : _bookmarks).FirstOrDefault(candidate => candidate.Id == bookmark.Id);
+
+    /// <summary>Shows a bookmark in the connect form: computer, user name and (hidden) the options a manual connection starts from.</summary>
+    private void LoadBookmarkIntoForm(RdpBookmark bookmark)
+    {
+        _fillingConnectForm = true;
+        try
+        {
+            HostBox.Text = bookmark.Host;
+            UsernameBox.Text = bookmark.Username;
+            FillManualOptions(bookmark);
+        }
+        finally
+        {
+            _fillingConnectForm = false;
+        }
+        _formBookmark = bookmark;
+        UpdateConnectSource();
+    }
+
+    /// <summary>Puts a bookmark into the form and selects its tile, if the tile is shown.</summary>
+    private void ShowBookmarkInForm(RdpBookmark bookmark)
+    {
+        LoadBookmarkIntoForm(bookmark);
+        SetTileSelection(bookmark);
+    }
+
+    private void SetTileSelection(RdpBookmark? bookmark)
+    {
+        _settingTileSelection = true;
+        try
+        {
+            BookmarkTiles.SelectedItem = bookmark;
+        }
+        finally
+        {
+            _settingTileSelection = false;
+        }
+    }
+
+    private void FillManualOptions(RdpBookmark settings)
+    {
+        var wasFilling = _fillingConnectForm;
+        _fillingConnectForm = true;
+        try
+        {
+            ManualProtocolBox.SelectedIndex = settings.IsSsh ? 1 : 0;
+            ManualPortBox.Text = settings.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            ManualJumpHostBox.Text = settings.SshJumpHost;
+            ManualGatewayBox.Text = settings.GatewayHost;
+            ManualClipboardBox.IsChecked = settings.RedirectClipboard;
+        }
+        finally
+        {
+            _fillingConnectForm = wasFilling;
+        }
+        _manualSettings = new RdpBookmark
+        {
+            GatewayUsageMethod = settings.GatewayUsageMethod,
+            KeyboardHookMode = settings.KeyboardHookMode,
+            KeepSessionActive = settings.KeepSessionActive,
+            PasswordFromKeePassXc = settings.PasswordFromKeePassXc
+        };
+    }
+
+    /// <summary>The form keeps its values, but no longer stands for a bookmark: its options can then be changed.</summary>
+    private void SwitchToManual()
+    {
+        _formBookmark = null;
+        SetTileSelection(null);
+        UpdateConnectSource();
+    }
+
+    private void HostBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        // Another computer than the bookmark's: from now on it is a manual connection, and a list refresh cannot
+        // put the bookmark back into the form. User name and password may differ from the bookmark's.
+        if (!_fillingConnectForm && _formBookmark is not null
+            && !string.Equals(HostBox.Text.Trim(), _formBookmark.Host, StringComparison.OrdinalIgnoreCase))
+            SwitchToManual();
+        else
+            UpdateConnectSource();
+    }
+
+    private void SwitchToManual_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchToManual();
+        HostBox.Focus();
+        HostBox.CaretIndex = HostBox.Text.Length;
+    }
+
+    private void ManualOptions_Click(object sender, RoutedEventArgs e)
+    {
+        _manualOptionsOpen = !_manualOptionsOpen;
+        UpdateConnectSource();
+    }
+
+    private void ManualProtocolBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // Also raised while the window is built, before the other fields exist.
+        if (ManualPortBox is null || ManualClipboardBox is null) return;
+        if (!_fillingConnectForm && ManualPortBox.Text.Trim() is "" or "22" or "3389")
+            ManualPortBox.Text = IsManualSsh() ? "22" : "3389";
+        UpdateConnectSource();
+    }
+
+    /// <summary>
+    /// Shows where the connection of the form comes from: a bookmark (badge in the colours of the selected tile, with
+    /// its name and settings) or a manual entry (with its options and "Save as bookmark…"). The Connect button's
+    /// tooltip says the same.
+    /// </summary>
+    private void UpdateConnectSource()
+    {
+        // Also called while the window is built.
+        if (ManualClipboardBox is null || ConnectionSourceBadge is null) return;
+        var bookmark = _formBookmark;
+        var ssh = bookmark?.IsSsh ?? IsManualSsh();
+        var host = HostBox.Text.Trim();
+        if (bookmark is not null)
+        {
+            ConnectionSourceGlyph.Text = "";
+            ConnectionSourceTitle.Text = $"Bookmark · {bookmark.Label}";
+            ConnectionSourceBadge.SetResourceReference(Border.BackgroundProperty, "TileSelectedBrush");
+            ConnectionSourceBadge.SetResourceReference(Border.BorderBrushProperty, "TileSelectedBorderBrush");
+            var details = new List<string> { bookmark.ProtocolLabel };
+            var defaultPort = bookmark.IsSsh ? 22 : 3389;
+            if (bookmark.Port != defaultPort) details.Add($"port {bookmark.Port}");
+            if (bookmark.HasSshJumpHost) details.Add($"via {bookmark.SshJumpHost}");
+            else if (!bookmark.IsSsh && !string.IsNullOrWhiteSpace(bookmark.GatewayHost)) details.Add($"gateway {bookmark.GatewayHost}");
+            details.Add(bookmark.IsCoordinatorManaged ? "shared by the coordinator" : $"in {bookmark.Folder}");
+            if (!ReferenceEquals(BookmarkTiles.SelectedItem, bookmark)) details.Add("tile not shown here");
+            ConnectionSourceDetail.Text = string.Join(" · ", details);
+            ConnectionSourceDetail.ToolTip = "Connect uses the bookmark's settings. Change them with Edit… on its tile, or choose \"Enter manually\" to connect differently.";
+            ConnectButton.ToolTip = $"Connect to the bookmark \"{bookmark.Label}\" ({bookmark.Host}) with its settings";
+        }
+        else
+        {
+            ConnectionSourceGlyph.Text = "";
+            ConnectionSourceTitle.Text = "Manual connection";
+            ConnectionSourceBadge.Background = WpfBrushes.Transparent;
+            ConnectionSourceBadge.SetResourceReference(Border.BorderBrushProperty, "HoverBorderBrush");
+            ConnectionSourceDetail.Text = (ssh ? "SSH terminal" : "Remote desktop")
+                + (_isDetachedWindow ? " · not a bookmark" : " · not saved yet · added to Favorites on connect");
+            ConnectionSourceDetail.ToolTip = "Set the connection type, port, SSH jump host and more under Options; \"Save as bookmark…\" saves it with a name and folder.";
+            ConnectButton.ToolTip = host.Length > 0
+                ? $"Connect to {host} with the options of this manual connection"
+                : "Enter a computer first";
+        }
+        ConnectionSourceTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+        ConnectionSourceGlyph.SetResourceReference(TextBlock.ForegroundProperty, bookmark is not null ? "TileSelectedBorderBrush" : "MutedBrush");
+
+        var manual = bookmark is null;
+        SwitchToManualButton.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
+        ManualOptionsButton.Visibility = manual ? Visibility.Visible : Visibility.Collapsed;
+        SaveManualButton.Visibility = manual && !_isDetachedWindow ? Visibility.Visible : Visibility.Collapsed;
+        SaveManualButton.IsEnabled = host.Length > 0;
+        ManualOptionsButton.Content = _manualOptionsOpen ? "Options ▴" : "Options ▾";
+        ManualOptionsPanel.Visibility = manual && _manualOptionsOpen ? Visibility.Visible : Visibility.Collapsed;
+        var manualSsh = IsManualSsh();
+        ManualPortLabel.Text = manualSsh ? "SSH PORT" : "RDP PORT";
+        ManualGatewayField.Visibility = manualSsh ? Visibility.Hidden : Visibility.Visible;
+        ManualClipboardBox.Visibility = manualSsh ? Visibility.Collapsed : Visibility.Visible;
+        UsernameLabel.Text = ssh ? "SSH USER (OPTIONAL)" : "USERNAME (OPTIONAL)";
+        // ssh asks for a password in the terminal itself, if it needs one.
+        PasswordField.IsEnabled = !ssh;
+        PasswordField.ToolTip = ssh ? "Not used for SSH: ssh signs in with your keys or asks in the terminal." : null;
+        ToolTipService.SetShowOnDisabled(PasswordField, true);
+    }
+
+    private async void SaveManualConnection_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isDetachedWindow)
+        {
+            StatusText.Text = "Bookmarks are saved in the main window.";
+            return;
+        }
+        if (HostBox.Text.Trim().Length == 0)
+        {
+            StatusText.Text = "Enter a computer name or IP address first.";
+            HostBox.Focus();
+            return;
+        }
+        if (ReadManualConnection() is not { } template) return;
+        // Connecting already adds a manual connection to Favorites: then that bookmark is edited instead of saving a second one.
+        if (_bookmarks.FirstOrDefault(existing => IsSameConnectionProfile(existing, template)) is { } saved)
+        {
+            _selectedBookmarkFolder = saved.Folder;
+            ShowBookmarkInForm(saved);
+            RefreshFolderTree();
+            UpdateBookmarkView();
+            StatusText.Text = $"This connection is saved already as \"{saved.Label}\" in {saved.Folder}.";
+            EditBookmark_Click(SaveManualButton, e);
+            return;
+        }
+
+        var bookmark = PromptForBookmark(template, fromManualConnection: true);
+        if (bookmark is null) return;
+        EnsureFolderExists(bookmark.Folder);
+        bookmark.Order = _bookmarks.Where(existing => string.Equals(existing.Folder, bookmark.Folder, StringComparison.OrdinalIgnoreCase)).Select(existing => existing.Order).DefaultIfEmpty(-1).Max() + 1;
+        _bookmarks.Add(bookmark);
+        _selectedBookmarkFolder = bookmark.Folder;
+        // From now on the form shows the new bookmark; the password typed in stays.
+        LoadBookmarkIntoForm(bookmark);
+        RefreshFolderTree();
+        UpdateBookmarkView();
+        if (!await SaveBookmarksAsync() || !await SaveFoldersAsync()) return;
+        StatusText.Text = $"Saved bookmark · {bookmark.Label}";
     }
 
     private async Task StartSessionAsync(SessionTab tab, string password)
@@ -1141,7 +1427,8 @@ public partial class MainWindow : Window, IInterTabClient
 
     private async Task SaveBookmarkForConnectionAsync(SessionTab tab)
     {
-        if (!_ready || _bookmarks.Any(bookmark => IsSameConnectionProfile(bookmark, tab))) return;
+        // A detached window has not loaded the bookmarks: saving its (empty) list would replace the user's bookmarks.
+        if (!_ready || _isDetachedWindow || _bookmarks.Any(bookmark => IsSameConnectionProfile(bookmark, tab))) return;
         var bookmark = new RdpBookmark
         {
             Host = tab.Host,
@@ -1157,7 +1444,11 @@ public partial class MainWindow : Window, IInterTabClient
         };
         _bookmarks.Add(bookmark);
         EnsureFolderExists(bookmark.Folder);
+        // Shown at once (the form keeps the manual connection).
+        RefreshFolderTree();
+        UpdateBookmarkView();
         await SaveBookmarksAsync();
+        await SaveFoldersAsync();
     }
 
     private static bool IsSameConnectionProfile(RdpBookmark bookmark, SessionTab session) =>
@@ -1852,8 +2143,8 @@ public partial class MainWindow : Window, IInterTabClient
             current.KeyboardHookMode = current.CoordinatorDefaultKeyboardHookMode;
             ApplySharedDesktopSettings(current);
             UpdateBookmarkView();
-            if (ReferenceEquals(BookmarkTiles.SelectedItem, current))
-                UsernameBox.Text = current.Username;
+            if (_formBookmark is not null && IsSameBookmark(_formBookmark, current))
+                LoadBookmarkIntoForm(current);
             StatusText.Text = current.HasPersonalSettings
                 ? $"Saved your settings · {current.Label}"
                 : $"Using the shared settings again · {current.Label}";
@@ -1883,6 +2174,8 @@ public partial class MainWindow : Window, IInterTabClient
         EnsureFolderExists(current.Folder);
         RefreshFolderTree();
         UpdateBookmarkView();
+        if (_formBookmark is not null && IsSameBookmark(_formBookmark, current))
+            LoadBookmarkIntoForm(current);
         if (!await SaveBookmarksAsync()) return;
         await SaveFoldersAsync();
     }
@@ -2354,13 +2647,14 @@ public partial class MainWindow : Window, IInterTabClient
         return dialog.ShowDialog() == true;
     }
 
-    private RdpBookmark? PromptForBookmark(RdpBookmark? existing = null, bool readOnly = false, bool duplicate = false)
+    private RdpBookmark? PromptForBookmark(RdpBookmark? existing = null, bool readOnly = false, bool duplicate = false, bool fromManualConnection = false)
     {
+        // A manual connection is saved as a new bookmark: the dialog starts from its values.
         var workArea = SystemParameters.WorkArea;
         var dialogHeight = Math.Min(860, Math.Floor(workArea.Height * 0.8));
         var dialog = new Window
         {
-            Title = existing is null ? "Add bookmark" : readOnly ? "Shared connection settings" : duplicate ? "Duplicate bookmark" : "Edit bookmark",
+            Title = existing is null ? "Add bookmark" : fromManualConnection ? "Save as bookmark" : readOnly ? "Shared connection settings" : duplicate ? "Duplicate bookmark" : "Edit bookmark",
             Owner = this,
             Width = 560,
             Height = dialogHeight,
@@ -2381,7 +2675,7 @@ public partial class MainWindow : Window, IInterTabClient
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
-        heading.Children.Add(new TextBlock { Text = existing is null ? "Add a connection" : readOnly ? "Shared connection settings" : duplicate ? "Duplicate connection" : "Edit connection", FontSize = 21, FontWeight = FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = existing is null ? "Add a connection" : fromManualConnection ? "Save connection as bookmark" : readOnly ? "Shared connection settings" : duplicate ? "Duplicate connection" : "Edit connection", FontSize = 21, FontWeight = FontWeights.SemiBold });
         heading.Children.Add(new TextBlock { Text = readOnly ? "Managed by the coordinator. You can change the user name and the options below for yourself." : "Connection details and remote desktop options", TextWrapping = TextWrapping.Wrap, Foreground = (WpfBrush)FindResource("MutedBrush"), FontSize = 12, Margin = new Thickness(0, 4, 0, 0) });
         grid.Children.Add(heading);
 
@@ -2396,11 +2690,7 @@ public partial class MainWindow : Window, IInterTabClient
         // keyboard, keep-active and KeePassXC settings are the user's own.
         var username = new WpfTextBox { Text = existing?.Username ?? UsernameBox.Text };
         var port = new WpfTextBox { Text = (existing?.Port ?? 3389).ToString(), IsReadOnly = readOnly };
-        var defaultFolder = !string.IsNullOrWhiteSpace(_selectedBookmarkFolder)
-            && _selectedBookmarkFolder != AllFolders
-            && !_selectedBookmarkFolder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase)
-                ? _selectedBookmarkFolder
-                : "Favorites";
+        var defaultFolder = DefaultFolderForNewBookmark();
         var folder = new WpfComboBox
         {
             IsEditable = true,
@@ -2591,7 +2881,7 @@ public partial class MainWindow : Window, IInterTabClient
         var selectedKeyboardMode = (keyboardMode.SelectedItem as ComboBoxItem)?.Tag is int mode ? mode : 1;
         return new RdpBookmark
         {
-            Id = existing?.Id ?? Guid.NewGuid(),
+            Id = existing is not null && !fromManualConnection ? existing.Id : Guid.NewGuid(),
             Name = name.Text.Trim(),
             Host = host.Text.Trim(),
             Username = username.Text.Trim(),
@@ -3119,15 +3409,45 @@ public partial class MainWindow : Window, IInterTabClient
         BookmarkDragHint.Visibility = _selectedBookmarkFolder.StartsWith(CoordinatorFolderPrefix, StringComparison.OrdinalIgnoreCase)
             ? Visibility.Collapsed
             : Visibility.Visible;
-        var selected = BookmarkTiles.SelectedItem as RdpBookmark;
-        _visibleBookmarks.Clear();
-        foreach (var bookmark in _bookmarks)
-            _visibleBookmarks.Add(bookmark);
-        foreach (var bookmark in _coordinatorBookmarks)
-            _visibleBookmarks.Add(bookmark);
-        _bookmarkView.Refresh();
-        if (selected is not null)
-            BookmarkTiles.SelectedItem = _visibleBookmarks.FirstOrDefault(bookmark => bookmark.Id == selected.Id && bookmark.IsCoordinatorManaged == selected.IsCoordinatorManaged);
+        // Clearing and refilling the list deselects the tile; the form must not follow that (it held a manual entry
+        // or the user's own user name), so the selection is restored from the form, not the other way round.
+        _settingTileSelection = true;
+        try
+        {
+            _visibleBookmarks.Clear();
+            foreach (var bookmark in _bookmarks)
+                _visibleBookmarks.Add(bookmark);
+            foreach (var bookmark in _coordinatorBookmarks)
+                _visibleBookmarks.Add(bookmark);
+            _bookmarkView.Refresh();
+        }
+        finally
+        {
+            _settingTileSelection = false;
+        }
+        if (_formBookmark is not null)
+        {
+            if (FindCurrentBookmark(_formBookmark) is { } current)
+            {
+                // A shared desktop is a new object after each coordinator refresh, and its computer may have changed.
+                _formBookmark = current;
+                if (!string.Equals(HostBox.Text.Trim(), current.Host, StringComparison.OrdinalIgnoreCase))
+                {
+                    _fillingConnectForm = true;
+                    try { HostBox.Text = current.Host; }
+                    finally { _fillingConnectForm = false; }
+                }
+                FillManualOptions(current);
+            }
+            else
+            {
+                // Deleted, or no longer shared: the values stay as a manual connection.
+                _formBookmark = null;
+            }
+        }
+        // The tile of the bookmark in the form, if this folder and search show it.
+        SetTileSelection(_formBookmark);
+        UpdateConnectSource();
     }
 
     private bool BookmarkMatchesFilter(object item)
@@ -3610,9 +3930,16 @@ public partial class MainWindow : Window, IInterTabClient
 
     private void BookmarkTiles_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (BookmarkTiles.SelectedItem is not RdpBookmark bookmark) return;
-        HostBox.Text = bookmark.Host;
-        UsernameBox.Text = bookmark.Username;
+        // Only a tile the user (or an action on a tile) selects fills the form; rebuilding the list does not.
+        if (_settingTileSelection || BookmarkTiles.SelectedItem is not RdpBookmark bookmark) return;
+        // The bookmark already in the form keeps the user name and password typed in.
+        if (_formBookmark is not null && IsSameBookmark(_formBookmark, bookmark))
+        {
+            _formBookmark = bookmark;
+            UpdateConnectSource();
+            return;
+        }
+        LoadBookmarkIntoForm(bookmark);
     }
 
     private void BookmarkTile_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -3751,9 +4078,7 @@ public partial class MainWindow : Window, IInterTabClient
         _selectedBookmarkFolder = GetFolderTag(bookmark);
         RefreshFolderTree();
         UpdateBookmarkView();
-        BookmarkTiles.SelectedItem = bookmark;
-        HostBox.Text = bookmark.Host;
-        UsernameBox.Text = bookmark.Username;
+        ShowBookmarkInForm(bookmark);
         await ConnectCurrentAsync();
     }
 

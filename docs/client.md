@@ -14,6 +14,13 @@ The client checks the GitHub releases at startup and every four hours. When a ne
 
 Enter a computer name or IP address, optionally a user name and a password, and click **Connect**. The password is used for this session only and never stored. If it is left empty and credentials are saved in the Windows Credential Manager for `TERMSRV/<host>` (for example via `cmdkey /add:TERMSRV/<host> /user:<user> /pass`), TeamConnect fills in their user name and Windows signs in with the saved password. TeamConnect cannot read that password; Windows keeps it to itself. Whether Windows may use it for a computer is a group policy ("Allow delegating saved credentials", for computers outside the domain the variant "with NTLM-only server authentication"). Otherwise Windows asks for the password.
 
+A badge above the fields shows what **Connect** will use:
+
+- **Bookmark · <name>**: a tile is selected (the badge has the colours of the selected tile), and Connect uses that bookmark's settings: type, port, SSH jump host, RD Gateway and the rest. You may type another user name or a password; to change the other settings, use **Edit…** on the tile. The bookmark stays in the form when you open another folder, and the badge then says that its tile is not shown there.
+- **Manual connection**: no tile is selected. You get there by typing another computer than the bookmark's, by **Enter manually** (it keeps the bookmark's values) or with **＋** in the title bar. **Options** sets the connection type (remote desktop or SSH terminal), the port, an SSH jump host and, for remote desktops, an RD Gateway and the shared clipboard. **Save as bookmark…** opens the bookmark dialog with these values; the form then shows the new bookmark. A manual connection is also added to **Favorites** when you connect, unless the same connection is saved already; **Save as bookmark…** then opens that bookmark for editing instead of saving a second one.
+
+What you typed stays when the list of tiles is refreshed (for example every 30 seconds with a Coordinator) or when you switch tabs; only selecting a tile puts that bookmark in the form.
+
 Each connection opens as a tab:
 
 - **Drag** a tab out of the window to give it its own window, or between windows.
