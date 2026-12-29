@@ -42,6 +42,7 @@ public partial class MainWindow : Window, IInterTabClient
     private readonly ObservableCollection<RdpBookmark> _bookmarks = [];
     private readonly ObservableCollection<RdpBookmark> _coordinatorBookmarks = [];
     private readonly ObservableCollection<RdpBookmark> _visibleBookmarks = [];
+    private readonly ConnectionHistoryStore _connectionHistoryStore = new();
     private readonly ObservableCollection<string> _folders = [];
     private readonly List<CoordinatorFolder> _coordinatorFolders = [];
     // The bookmark whose connection the connect form shows; null while the form holds a manual connection.
@@ -74,7 +75,6 @@ public partial class MainWindow : Window, IInterTabClient
     private bool _isRefreshingCoordinator;
     private readonly Dictionary<SessionTab, DispatcherTimer> _connectionWatchers = [];
     private ICollectionView? _bookmarkView;
-    private bool _ready;
     private bool _isClosing;
     private WindowState _lastNonMinimizedState = WindowState.Normal;
     private SessionTab? _fullScreenSession;
@@ -160,10 +160,7 @@ public partial class MainWindow : Window, IInterTabClient
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         if (_isDetachedWindow)
-        {
-            _ready = true;
             return;
-        }
 
         try
         {
@@ -201,7 +198,6 @@ public partial class MainWindow : Window, IInterTabClient
             ReportDataLoadFailure("bookmarks", ex);
         }
 
-        _ready = true;
         SessionsTabs.SelectedItem = ConnectionsTab;
         var obsoleteTestBookmark = _bookmarks.FirstOrDefault(bookmark =>
             bookmark.Host.Equals("desktop-shoccll", StringComparison.OrdinalIgnoreCase)
@@ -832,6 +828,12 @@ public partial class MainWindow : Window, IInterTabClient
 
     private async void ConnectInput_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (ReferenceEquals(sender, HostBox) && e.Key == Key.System && e.SystemKey == Key.Down)
+        {
+            e.Handled = true;
+            await ShowConnectionHistoryAsync();
+            return;
+        }
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
@@ -882,9 +884,159 @@ public partial class MainWindow : Window, IInterTabClient
         tab.Protocol = RdpBookmark.NormalizeProtocol(source.Protocol);
         UpdateKeepAliveIcon(tab);
         await StartSessionAsync(tab, password);
-        // Shared desktops are already in the list; a local copy would not follow the coordinator's changes.
-        if (bookmark is not { IsCoordinatorManaged: true })
-            await SaveBookmarkForConnectionAsync(tab);
+        // Manual connections go into the history (bookmarks are in their tiles already). Never the password.
+        if (bookmark is null)
+            await RecordConnectionHistoryAsync(source);
+    }
+
+    private async Task RecordConnectionHistoryAsync(RdpBookmark connection)
+    {
+        try
+        {
+            await _connectionHistoryStore.RecordAsync(ConnectionHistoryEntry.FromConnection(connection, DateTimeOffset.Now));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusText.Text = $"Could not save the connection history: {ex.Message}";
+        }
+    }
+
+    private async void HistoryButton_Click(object sender, RoutedEventArgs e) => await ShowConnectionHistoryAsync();
+
+    /// <summary>The recent manual connections as a menu below the computer field: choosing one puts it into the form.</summary>
+    private async Task ShowConnectionHistoryAsync()
+    {
+        List<ConnectionHistoryEntry> entries;
+        try
+        {
+            entries = await _connectionHistoryStore.LoadAsync();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusText.Text = $"Could not read the connection history: {ex.Message}";
+            return;
+        }
+
+        var menu = new System.Windows.Controls.ContextMenu
+        {
+            PlacementTarget = HostBox,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            MinWidth = HostBox.ActualWidth + HistoryButton.ActualWidth + 6
+        };
+        if (entries.Count == 0)
+        {
+            menu.Items.Add(new System.Windows.Controls.MenuItem
+            {
+                Header = "No manual connections yet. They appear here once you connect.",
+                IsEnabled = false
+            });
+        }
+        foreach (var entry in entries)
+        {
+            var title = new TextBlock { Text = entry.Host, FontWeight = FontWeights.SemiBold };
+            var details = new List<string> { entry.IsSsh ? "SSH" : "RDP" };
+            if (entry.Port != (entry.IsSsh ? 22 : 3389)) details.Add($"port {entry.Port}");
+            if (entry.Username.Length > 0) details.Add(entry.Username);
+            if (entry.SshJumpHost.Length > 0) details.Add($"via {entry.SshJumpHost}");
+            else if (!entry.IsSsh && entry.GatewayHost.Length > 0) details.Add($"gateway {entry.GatewayHost}");
+            details.Add(FormatHistoryTime(entry.LastConnectedAt));
+            var subtitle = new TextBlock { Text = string.Join(" · ", details), FontSize = 11 };
+            subtitle.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            var texts = new StackPanel();
+            texts.Children.Add(title);
+            texts.Children.Add(subtitle);
+            var remove = new WpfButton
+            {
+                Content = "\uE711",
+                FontFamily = new WpfFontFamily(RdpBookmark.ProtocolIconFont),
+                FontSize = 10,
+                Width = 24,
+                Height = 24,
+                Padding = new Thickness(0),
+                Margin = new Thickness(12, 0, 0, 0),
+                Background = WpfBrushes.Transparent,
+                BorderThickness = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Remove from the history"
+            };
+            remove.SetResourceReference(ForegroundProperty, "MutedBrush");
+            System.Windows.Automation.AutomationProperties.SetName(remove, $"Remove {entry.Host} from the history");
+            var header = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(remove, Dock.Right);
+            header.Children.Add(remove);
+            header.Children.Add(texts);
+            var item = new System.Windows.Controls.MenuItem { Header = header, Padding = new Thickness(4, 4, 4, 4) };
+            item.Click += (_, _) => LoadConnectionIntoForm(entry.ToConnection());
+            remove.Click += async (_, args) =>
+            {
+                args.Handled = true;
+                menu.IsOpen = false;
+                try
+                {
+                    await _connectionHistoryStore.RemoveAsync(entry);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    StatusText.Text = $"Could not change the connection history: {ex.Message}";
+                    return;
+                }
+                await ShowConnectionHistoryAsync();
+            };
+            menu.Items.Add(item);
+        }
+        if (entries.Count > 0)
+        {
+            menu.Items.Add(new Separator());
+            var clear = new System.Windows.Controls.MenuItem { Header = "Clear history" };
+            clear.Click += async (_, _) =>
+            {
+                try
+                {
+                    await _connectionHistoryStore.ClearAsync();
+                    StatusText.Text = "Connection history cleared.";
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    StatusText.Text = $"Could not clear the connection history: {ex.Message}";
+                }
+            };
+            menu.Items.Add(clear);
+        }
+        menu.IsOpen = true;
+    }
+
+    private static string FormatHistoryTime(DateTimeOffset time)
+    {
+        var local = time.ToLocalTime();
+        var today = DateTime.Today;
+        if (local.Date == today) return $"today {local:HH:mm}";
+        if (local.Date == today.AddDays(-1)) return $"yesterday {local:HH:mm}";
+        return local.ToString("g", System.Globalization.CultureInfo.CurrentCulture);
+    }
+
+    /// <summary>Puts a connection from the history into the form, as a manual connection with its options.</summary>
+    private void LoadConnectionIntoForm(RdpBookmark connection)
+    {
+        SwitchToManual();
+        _fillingConnectForm = true;
+        try
+        {
+            HostBox.Text = connection.Host;
+            UsernameBox.Text = connection.Username;
+            FillManualOptions(connection);
+        }
+        finally
+        {
+            _fillingConnectForm = false;
+        }
+        PasswordBox.Clear();
+        // Options other than the defaults are shown, so that it is clear how Connect will connect.
+        if (connection.IsSsh || connection.Port != 3389 || connection.HasSshJumpHost || !string.IsNullOrWhiteSpace(connection.GatewayHost) || !connection.RedirectClipboard)
+            _manualOptionsOpen = true;
+        UpdateConnectSource();
+        StatusText.Text = $"From the history · {connection.Host}. Press Enter or Connect.";
+        if (connection.IsSsh) ConnectButton.Focus();
+        else PasswordBox.Focus();
     }
 
     /// <summary>
@@ -1097,8 +1249,8 @@ public partial class MainWindow : Window, IInterTabClient
             ConnectionSourceBadge.Background = WpfBrushes.Transparent;
             ConnectionSourceBadge.SetResourceReference(Border.BorderBrushProperty, "HoverBorderBrush");
             ConnectionSourceDetail.Text = (ssh ? "SSH terminal" : "Remote desktop")
-                + (_isDetachedWindow ? " · not a bookmark" : " · not saved yet · added to Favorites on connect");
-            ConnectionSourceDetail.ToolTip = "Set the connection type, port, SSH jump host and more under Options; \"Save as bookmark…\" saves it with a name and folder.";
+                + " · not a bookmark · goes into the history";
+            ConnectionSourceDetail.ToolTip = "Set the connection type, port, SSH jump host and more under Options; \"Save as bookmark…\" saves it with a name and folder. Recent manual connections are under the clock button next to the computer.";
             ConnectButton.ToolTip = host.Length > 0
                 ? $"Connect to {host} with the options of this manual connection"
                 : "Enter a computer first";
@@ -1138,7 +1290,7 @@ public partial class MainWindow : Window, IInterTabClient
             return;
         }
         if (ReadManualConnection() is not { } template) return;
-        // Connecting already adds a manual connection to Favorites: then that bookmark is edited instead of saving a second one.
+        // The same connection is a bookmark already: that bookmark is edited instead of saving a second one.
         if (_bookmarks.FirstOrDefault(existing => IsSameConnectionProfile(existing, template)) is { } saved)
         {
             _selectedBookmarkFolder = saved.Folder;
@@ -1424,43 +1576,6 @@ public partial class MainWindow : Window, IInterTabClient
         StatusText.Text = $"Reconnecting to {tab.Host}…";
         await StartSessionAsync(tab, "");
     }
-
-    private async Task SaveBookmarkForConnectionAsync(SessionTab tab)
-    {
-        // A detached window has not loaded the bookmarks: saving its (empty) list would replace the user's bookmarks.
-        if (!_ready || _isDetachedWindow || _bookmarks.Any(bookmark => IsSameConnectionProfile(bookmark, tab))) return;
-        var bookmark = new RdpBookmark
-        {
-            Host = tab.Host,
-            Name = tab.Host,
-            Username = tab.Username,
-            Folder = "Favorites",
-            GatewayHost = tab.GatewayHost,
-            GatewayUsageMethod = tab.GatewayUsageMethod,
-            RedirectClipboard = tab.RedirectClipboard,
-            KeyboardHookMode = tab.KeyboardHookMode,
-            SshJumpHost = tab.SshJumpHost,
-            Protocol = tab.Protocol
-        };
-        _bookmarks.Add(bookmark);
-        EnsureFolderExists(bookmark.Folder);
-        // Shown at once (the form keeps the manual connection).
-        RefreshFolderTree();
-        UpdateBookmarkView();
-        await SaveBookmarksAsync();
-        await SaveFoldersAsync();
-    }
-
-    private static bool IsSameConnectionProfile(RdpBookmark bookmark, SessionTab session) =>
-        string.Equals(bookmark.Host, session.Host, StringComparison.OrdinalIgnoreCase)
-        && bookmark.Port == session.Port
-        && string.Equals(bookmark.Username, session.Username, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(bookmark.GatewayHost, session.GatewayHost, StringComparison.OrdinalIgnoreCase)
-        && bookmark.GatewayUsageMethod == session.GatewayUsageMethod
-        && bookmark.RedirectClipboard == session.RedirectClipboard
-        && bookmark.KeyboardHookMode == session.KeyboardHookMode
-        && string.Equals(bookmark.SshJumpHost, session.SshJumpHost, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(RdpBookmark.NormalizeProtocol(bookmark.Protocol), RdpBookmark.NormalizeProtocol(session.Protocol), StringComparison.Ordinal);
 
     private static bool IsSameConnectionProfile(RdpBookmark left, RdpBookmark right) =>
         string.Equals(left.Host, right.Host, StringComparison.OrdinalIgnoreCase)
