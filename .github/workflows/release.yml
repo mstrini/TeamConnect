@@ -56,7 +56,7 @@ jobs:
         run: |
           dotnet tool install -g vpk --version 1.2.161
           $repoUrl = "https://github.com/${{ github.repository }}"
-          $preArgs = if ($env:APP_PRERELEASE -eq 'true') { @('--pre') } else { @() }
+          $preArgs = @(if ($env:APP_PRERELEASE -eq 'true') { '--pre' })  # @(...) keeps an array: a single string would splat as characters
           # The previous release enables delta updates; failure is expected for the first Velopack release.
           vpk download github --repoUrl $repoUrl --token $env:GH_TOKEN -o artifacts/ClientReleases @preArgs
           $global:LASTEXITCODE = 0
@@ -155,7 +155,7 @@ jobs:
           DOTNET_ROLL_FORWARD: Major
           GH_TOKEN: ${{ github.token }}
         run: |
-          $preArgs = if ($env:APP_PRERELEASE -eq 'true') { @('--pre') } else { @() }
+          $preArgs = @(if ($env:APP_PRERELEASE -eq 'true') { '--pre' })  # @(...) keeps an array: a single string would splat as characters
           vpk upload github --repoUrl "https://github.com/${{ github.repository }}" --token $env:GH_TOKEN `
             -o artifacts/ClientReleases --tag $env:GITHUB_REF_NAME --merge --publish @preArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
