@@ -76,6 +76,8 @@ public partial class MainWindow : Window, IInterTabClient
     private readonly Dictionary<SessionTab, DispatcherTimer> _connectionWatchers = [];
     private ICollectionView? _bookmarkView;
     private bool _isClosing;
+    /// <summary>Set when TeamConnect quits for an update or because Windows signs out: no question about open sessions then.</summary>
+    private static bool _closeWithoutConfirmation;
     private WindowState _lastNonMinimizedState = WindowState.Normal;
     private SessionTab? _fullScreenSession;
     private FullScreenOverlayWindow? _fullScreenOverlay;
@@ -114,7 +116,11 @@ public partial class MainWindow : Window, IInterTabClient
         _coordinatorRefreshTimer.Tick += async (_, _) => await RefreshCoordinatorCatalogAsync();
         OpenWindows.Add(this);
         if (!isDetachedWindow)
+        {
             _mainWindow = this;
+            // Windows signing out or shutting down must not wait for the question about open sessions.
+            System.Windows.Application.Current.SessionEnding += (_, _) => _closeWithoutConfirmation = true;
+        }
         UpdateThemeButton();
         App.ThemeChanged += UpdateThemeButton;
         Closed += (_, _) => App.ThemeChanged -= UpdateThemeButton;
@@ -333,6 +339,8 @@ public partial class MainWindow : Window, IInterTabClient
         }
 
         // The updater waits for this process to exit. Close normally so bookmarks and window placement are saved.
+        // The user already agreed to disconnect the open sessions.
+        _closeWithoutConfirmation = true;
         foreach (var window in OpenWindows.Where(window => window._isDetachedWindow).ToArray())
             window.Close();
         Closed += (_, _) => System.Windows.Application.Current.Shutdown();
@@ -4215,6 +4223,12 @@ public partial class MainWindow : Window, IInterTabClient
     {
         if (_isClosing) return;
 
+        if (!_closeWithoutConfirmation && !ConfirmCloseWithActiveSessions())
+        {
+            e.Cancel = true;
+            return;
+        }
+
         if (_isDetachedWindow)
         {
             _isClosing = true;
@@ -4253,6 +4267,23 @@ public partial class MainWindow : Window, IInterTabClient
         }
         CleanupWindowResources();
         Close();
+    }
+
+    /// <summary>
+    /// Asks before a window with connected (or connecting) sessions is closed, so the title bar's × or Alt+F4
+    /// does not end remote work by accident. True when the window may close.
+    /// </summary>
+    private bool ConfirmCloseWithActiveSessions()
+    {
+        var active = _sessions.Where(session => session.IsConnected || session.IsConnecting).ToList();
+        if (active.Count == 0) return true;
+
+        var names = string.Join(", ", active.Take(5).Select(session => session.Title));
+        if (active.Count > 5) names += $" and {active.Count - 5} more";
+        var title = active.Count == 1 ? "A connection is still open" : $"{active.Count} connections are still open";
+        var message = (_isDetachedWindow ? "Closing this window disconnects: " : "Closing TeamConnect disconnects: ") + names + ".";
+        return ConfirmConnectionWarning(title, message, _isDetachedWindow ? "Close window" : "Close TeamConnect",
+            _isDetachedWindow ? "Close window" : "Close and disconnect");
     }
 
     private void CleanupWindowResources()
